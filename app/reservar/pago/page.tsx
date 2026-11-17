@@ -20,6 +20,7 @@ import {
   calcRoomStayTotal,
   calcStayTotals,
   formatMXN,
+  type PromoCode,
 } from '@/lib/booking';
 import styles from '../checkout/checkout.module.css';
 import CheckoutProgressBar from '@/components/CheckoutProgressBar';
@@ -235,6 +236,9 @@ export default function PagoPage() {
   const [clientSecret, setClientSecret] = useState('');
   const [paymentIntentId, setPaymentIntentId] = useState('');
   const [loadError, setLoadError] = useState('');
+  // El servidor no pudo aplicar el código de descuento: se le dice al huésped en
+  // lugar de mostrarle un monto con descuento que Stripe no iba a cobrar.
+  const [codigoCaido, setCodigoCaido] = useState('');
   const [sessionId] = useState(() => getHoldSessionId());
   const bookingRef = useRef<BookingState | null>(null);
 
@@ -302,22 +306,36 @@ export default function PagoPage() {
     })
       .then(r => r.json())
       .then(d => {
+        if (d.error === 'codigo_no_vigente' || d.error === 'codigo_no_verificable' || d.error === 'demasiados_intentos') {
+          setCodigoCaido(String(d.mensaje || 'No pudimos validar tu código de descuento.'));
+          return;
+        }
         if (d.clientSecret) {
           setClientSecret(d.clientSecret);
           setPaymentIntentId(d.paymentIntentId);
-          // Si el precio dinámico se movió mientras el huésped llenaba sus datos,
-          // adoptamos el del servidor ANTES de que vea el monto: el número que
-          // lee en esta pantalla es exactamente el que va a pagar.
-          const delServidor = JSON.stringify(d.factores || {});
-          if (delServidor !== JSON.stringify(state.factores || {})) {
-            const conPrecioFresco: BookingState = { ...state, factores: d.factores || {} };
+          // Lo que se ve y lo que se cobra no pueden separarse: si el precio dinámico
+          // se movió, o el servidor aplicó otro descuento del que traía la pantalla,
+          // gana el servidor ANTES de que el huésped vea el monto.
+          const promoServidor = (d.promoCode || null) as PromoCode | null;
+          const hayServidor = Number.isFinite(Number(d.stayTotal)) && Number.isFinite(Number(d.depositPaid));
+          const cambio =
+            JSON.stringify(d.factores || {}) !== JSON.stringify(state.factores || {}) ||
+            (promoServidor || null) !== (state.promoCode || null) ||
+            (hayServidor && (Math.round(Number(d.stayTotal)) !== Math.round(t.total) || Math.round(Number(d.depositPaid)) !== Math.round(t.deposit)));
+          if (cambio) {
+            const conPrecioFresco: BookingState = {
+              ...state,
+              factores: d.factores || {},
+              promoCode: promoServidor,
+              promoDiscount: Number.isFinite(Number(d.promoDiscount)) ? Number(d.promoDiscount) : state.promoDiscount,
+            };
             const tf = calcStayTotals(conPrecioFresco);
             const actualizado: BookingState = {
               ...conPrecioFresco,
-              amountTotal: tf.total,
-              amountPaid: tf.deposit,
-              amountPending: tf.pending,
-              isDeposit: tf.isDeposit,
+              amountTotal: hayServidor ? Number(d.stayTotal) : tf.total,
+              amountPaid: hayServidor ? Number(d.depositPaid) : tf.deposit,
+              amountPending: hayServidor ? Number(d.pending) : tf.pending,
+              isDeposit: typeof d.isDeposit === 'boolean' ? d.isDeposit : tf.isDeposit,
             };
             setBooking(actualizado);
             bookingRef.current = actualizado;
@@ -347,6 +365,13 @@ export default function PagoPage() {
       clearTimeout(abandonTimer);
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // El huésped decide seguir sin el código de descuento que ya no aplica.
+  function continuarSinCodigo() {
+    const s = loadBookingState();
+    if (s) saveBookingState({ ...s, promoCode: null, promoDiscount: 0, amountTotal: undefined, amountPaid: undefined, amountPending: undefined });
+    window.location.reload();
+  }
 
   function handleSuccess(confirmationNumber: string) {
     trackEvent('BOOKING_SUCCESS', { confirmationNumber });
@@ -419,7 +444,15 @@ export default function PagoPage() {
           </div>
 
           {loadError && <div className={styles.loadError}>{loadError}</div>}
-          {!loadError && !clientSecret && (
+          {codigoCaido && (
+            <div className={styles.loadError} role="alert">
+              <p style={{ margin: '0 0 12px' }}>{codigoCaido}</p>
+              <button type="button" className={styles.payBtn} onClick={continuarSinCodigo}>
+                Continuar sin el código
+              </button>
+            </div>
+          )}
+          {!loadError && !codigoCaido && !clientSecret && (
             <div className={`${styles.loading} ${styles.cargandoPago}`}>
               <div className={styles.spinner} />
               <p>Preparando formulario de pago…</p>

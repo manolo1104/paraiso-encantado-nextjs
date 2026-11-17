@@ -66,6 +66,17 @@ async function tick(): Promise<void> {
       (body && body.sent != null ? ` (sent:${body.sent} skipped:${body.skipped} errors:${body.errors})` : '')
     );
     if (!res.ok) lastRunDate = null; // permite reintento en el próximo tick
+
+    // Felicitaciones de cumpleaños (código de 20%), una vez al día junto con la
+    // secuencia. Su propia deduplicación evita repetir si este bloque corre dos veces.
+    // Va en su propio try: si falla, no debe repetir la secuencia del día.
+    try {
+      const cumple = await fetch(`http://127.0.0.1:${port}/api/cron/cumpleanos`, { headers: { authorization: `Bearer ${secret}` } });
+      const cb: any = await cumple.json().catch(() => ({}));
+      console.log(`[email-scheduler] cumpleaños ${date} → HTTP ${cumple.status} (enviados:${cb?.enviados ?? '?'} errores:${cb?.errores ?? '?'})`);
+    } catch (e: any) {
+      console.error('[email-scheduler] fallo al disparar cumpleaños:', e?.message || e);
+    }
   } catch (e: any) {
     lastRunDate = null; // el disparo falló (p.ej. servidor aún levantando) → reintenta
     console.error('[email-scheduler] fallo al disparar la secuencia:', e?.message || e);

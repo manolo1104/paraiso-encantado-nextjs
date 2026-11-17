@@ -1,0 +1,184 @@
+/* ===== CHECK-IN PREVIO =====
+   Mismo lenguaje que la encuesta (app/encuesta): una columna, toques de 44px,
+   pensado para abrirse desde el correo en el celular. */
+
+.main {
+  min-height: 100vh;
+  background: var(--parch, #f0ebe3);
+  padding: 40px 16px 72px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.card {
+  width: 100%;
+  max-width: 540px;
+  background: #faf8f5;
+  border-radius: 12px;
+  padding: 34px 28px 30px;
+  box-shadow: 0 10px 40px rgba(0,0,0,0.07);
+  display: flex;
+  flex-direction: column;
+}
+@media (max-width: 480px) { .card { padding: 26px 18px 24px; } }
+
+.eyebrow {
+  font-family: var(--font-jost), sans-serif;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #9a8a74;
+  margin: 0 0 10px;
+}
+
+.title {
+  font-family: var(--font-cormorant), Georgia, serif;
+  font-size: clamp(26px, 6vw, 34px);
+  font-weight: 300;
+  color: #1c2b1e;
+  line-height: 1.15;
+  margin: 0 0 12px;
+  text-wrap: balance;
+}
+.title em { font-style: italic; color: #5a7a5c; }
+
+.body {
+  font-family: var(--font-jost), sans-serif;
+  font-size: 14.5px;
+  line-height: 1.75;
+  color: #5a5a4a;
+  margin: 0 0 20px;
+}
+
+.resumen {
+  font-family: var(--font-jost), sans-serif;
+  font-size: 13.5px;
+  color: #3a3a2e;
+  background: #f5f2ec;
+  border-left: 3px solid #c9a96e;
+  padding: 12px 14px;
+  margin: 0 0 24px;
+  line-height: 1.7;
+}
+
+.field { border: 0; padding: 0; margin: 0 0 22px; min-width: 0; }
+
+.legend {
+  font-family: var(--font-jost), sans-serif;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #2a2218;
+  margin-bottom: 10px;
+  padding: 0;
+}
+.opt { color: #9a8a74; font-weight: 400; }
+
+.hint {
+  font-family: var(--font-jost), sans-serif;
+  font-size: 12.5px;
+  color: #9a8a74;
+  line-height: 1.5;
+  margin: -4px 0 10px;
+}
+
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  min-height: 42px;
+  padding: 8px 14px;
+  font-family: var(--font-jost), sans-serif;
+  font-size: 13.5px;
+  background: #fff;
+  border: 1px solid #e4ddd3;
+  border-radius: 20px;
+  color: #5a5a4a;
+  cursor: pointer;
+  transition: background .12s, border-color .12s, color .12s;
+}
+.chip:focus-visible, .select:focus-visible, .input:focus-visible, .textarea:focus-visible {
+  outline: 2px solid #c9a96e;
+  outline-offset: 1px;
+}
+.chipOn { background: #5a7a5c; border-color: #5a7a5c; color: #fff; }
+
+.select, .input, .textarea {
+  width: 100%;
+  min-height: 46px;
+  font-family: var(--font-jost), sans-serif;
+  font-size: 16px; /* 16px: iOS no hace zoom al tocar el campo */
+  color: #2a2218;
+  background: #fff;
+  border: 1px solid #e4ddd3;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.textarea { resize: vertical; line-height: 1.6; min-height: 84px; }
+.fila { display: grid; grid-template-columns: 1fr 1.4fr 1.1fr; gap: 8px; }
+.espacio { margin-top: 8px; }
+
+.casilla {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-family: var(--font-jost), sans-serif;
+  font-size: 13.5px;
+  color: #3a3a2e;
+  line-height: 1.6;
+  margin: 0 0 12px;
+  cursor: pointer;
+}
+.casilla input { width: 20px; height: 20px; margin-top: 2px; flex-shrink: 0; accent-color: #5a7a5c; }
+.casilla a { color: #5a7a5c; }
+
+.aviso {
+  font-family: var(--font-jost), sans-serif;
+  font-size: 12px;
+  color: #7a6a52;
+  line-height: 1.6;
+  margin: 4px 0 14px;
+}
+
+.trampa { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+
+.error {
+  font-family: var(--font-jost), sans-serif;
+  font-size: 13.5px;
+  color: #8a1a1a;
+  background: #fdf1f1;
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin: 0 0 14px;
+}
+
+.primaryBtn {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  background: #1c2b1e;
+  color: #c9a96e;
+  border: 0;
+  border-radius: 8px;
+  font-family: var(--font-jost), sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: center;
+  line-height: 52px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.primaryBtn:disabled { opacity: 0.6; cursor: default; }
+
+.secondaryLink {
+  display: block;
+  text-align: center;
+  margin-top: 18px;
+  font-family: var(--font-jost), sans-serif;
+  font-size: 13.5px;
+  color: #5a7a5c;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip { transition: none; }
+}

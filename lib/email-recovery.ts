@@ -30,27 +30,52 @@ export interface RecoveryEmailData {
   pagaHoy: number;
   /** Enlace que reconstruye el carrito tal cual lo dejó */
   resumeUrl: string;
-  /** 1 = primer recordatorio (~1 h), 2 = segundo (~24 h) */
-  variant: 1 | 2;
+  /** 1 = a la hora · 2 = a las 3 h · 3 = a las 24 h · 4 = a las 48 h (el último) */
+  variant: 1 | 2 | 3 | 4;
 }
 
 export function recoverySubject(data: RecoveryEmailData): string {
   const primerNombre = data.nombre.trim().split(/\s+/)[0] || '';
-  return data.variant === 1
-    ? `${primerNombre}, tu suite en Xilitla sigue apartada`
-    : `¿Seguimos con tu escapada a Xilitla, ${primerNombre}?`;
+  switch (data.variant) {
+    case 1: return `${primerNombre}, tu suite en Xilitla sigue apartada`;
+    case 2: return `${primerNombre}, ¿te quedó alguna duda sobre tu reserva?`;
+    case 3: return `¿Seguimos con tu escapada a Xilitla, ${primerNombre}?`;
+    case 4: return `Último aviso sobre tu reserva en Paraíso Encantado, ${primerNombre}`;
+  }
+}
+
+/** Las dudas que más frenan el último paso, en el orden en que las preguntan. */
+function dudasFrecuentes(data: RecoveryEmailData): string {
+  const items = [
+    `<strong>Cancelación gratis</strong> hasta 7 días antes de tu llegada.`,
+    data.pagaHoy < data.total
+      ? `<strong>Hoy pagas solo el 50%</strong> (${fmtMXN(data.pagaHoy)}); el resto, al llegar.`
+      : `Pagas con <strong>tarjeta de crédito o débito</strong> en una página segura.`,
+    `Reservas <strong>directo con el hotel</strong>, sin comisiones de agencias.`,
+  ];
+  return `<ul style="margin:0 0 24px;padding-left:20px;font-size:15px;color:#5a5a4a;line-height:1.8;">${items.map(i => `<li style="margin:0 0 6px;">${i}</li>`).join('')}</ul>`;
 }
 
 export function buildRecoveryEmailHtml(data: RecoveryEmailData): string {
   const primerNombre = data.nombre.trim().split(/\s+/)[0] || 'Hola';
 
-  const intro = data.variant === 1
-    ? `Vimos que dejaste tu reserva a medio camino. No te preocupes: <strong>no se te cobró nada</strong> y tus fechas siguen aquí.`
-    : `Tu reserva sigue sin completarse. Las fechas que elegiste son de las más solicitadas del año, y no podemos apartarlas indefinidamente.`;
+  const intro = {
+    1: `Vimos que dejaste tu reserva a medio camino. No te preocupes: <strong>no se te cobró nada</strong> y tus fechas siguen aquí.`,
+    2: `Muchas personas se detienen en el último paso por una duda. Estas son las que más nos hacen:`,
+    3: `Tu reserva sigue sin completarse. Las fechas que elegiste son de las más solicitadas del año, y no podemos apartarlas indefinidamente.`,
+    4: `Este es el último correo que te mandamos sobre esta reserva. Si todavía quieres venir, tus datos siguen guardados y terminarla te toma un minuto. Si cambiaste de planes, no pasa nada: no te volveremos a escribir por esto.`,
+  }[data.variant];
 
-  const cierre = data.variant === 1
-    ? `Retomar te toma menos de un minuto — ya tenemos tus datos.`
-    : `Si algo te detuvo (una duda, el método de pago, las fechas), respóndenos este correo o escríbenos por WhatsApp y lo resolvemos contigo.`;
+  const cierre = {
+    1: `Retomar te toma menos de un minuto — ya tenemos tus datos.`,
+    2: `Si es otra cosa, respóndenos este correo o escríbenos por WhatsApp y lo resolvemos contigo.`,
+    3: `Si algo te detuvo (una duda, el método de pago, las fechas), respóndenos este correo o escríbenos por WhatsApp y lo resolvemos contigo.`,
+    4: `¿Prefieres otras fechas o tienes una pregunta? Escríbenos por WhatsApp y te ayudamos.`,
+  }[data.variant];
+
+  const titular = data.variant === 4
+    ? `${primerNombre}, tu reserva <em style="font-style:italic;">sigue esperándote.</em>`
+    : `${primerNombre}, tu reserva quedó <em style="font-style:italic;">sin terminar.</em>`;
 
   return `<!DOCTYPE html>
 <html lang="es">
@@ -70,8 +95,9 @@ export function buildRecoveryEmailHtml(data: RecoveryEmailData): string {
   </td></tr>
 
   <tr><td style="padding:44px 48px 32px;">
-    <p style="margin:0 0 20px;font-size:22px;font-weight:300;color:#1c2b1e;line-height:1.3;font-family:Georgia,serif;">${primerNombre}, tu reserva quedó <em style="font-style:italic;">sin terminar.</em></p>
-    <p style="margin:0 0 24px;font-size:15px;color:#5a5a4a;line-height:1.8;">${intro}</p>
+    <p style="margin:0 0 20px;font-size:22px;font-weight:300;color:#1c2b1e;line-height:1.3;font-family:Georgia,serif;">${titular}</p>
+    <p style="margin:0 0 ${data.variant === 2 ? 12 : 24}px;font-size:15px;color:#5a5a4a;line-height:1.8;">${intro}</p>
+    ${data.variant === 2 ? dudasFrecuentes(data) : ''}
 
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f5f2ec;border-left:3px solid #c9a96e;margin:0 0 28px;">
       <tr><td style="padding:22px 24px;">

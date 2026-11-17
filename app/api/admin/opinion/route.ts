@@ -4,7 +4,7 @@ import { getAllBookings } from '@/lib/admin/sheets-admin';
 
 export const dynamic = 'force-dynamic';
 
-const TAB = 'Feedback';
+const TAB = process.env.FEEDBACK_TAB || 'Feedback';
 const ASPECTOS = ['limpieza', 'agua', 'descanso', 'desayuno', 'atencion', 'spa'] as const;
 type Aspecto = typeof ASPECTOS[number];
 

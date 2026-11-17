@@ -65,7 +65,13 @@ export async function GET(req: NextRequest) {
     welcomePdf = Buffer.from(await readFile(path.join(process.cwd(), 'public', 'guia-bienvenida.pdf')));
   } catch { /* sin adjunto */ }
 
-  const [bookings, sentSet] = await Promise.all([getAllBookings(), getEmailsSent()]);
+  let bookings: Awaited<ReturnType<typeof getAllBookings>>;
+  let sentSet: Set<string>;
+  try {
+    [bookings, sentSet] = await Promise.all([getAllBookings(), getEmailsSent()]);
+  } catch (e: any) {
+    return NextResponse.json({ ok: false, error: `No se pudo leer EmailsEnviados: ${e?.message || e}` }, { status: 503 });
+  }
 
   const plan: { confirmacion: string; email: string; type: EmailSequenceType; reason: string; willSend: boolean }[] = [];
   const sent: string[] = [];

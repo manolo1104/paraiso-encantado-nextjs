@@ -106,7 +106,15 @@ export default function GuestInfoPage() {
           ? recortarFactores(d.factores, state.checkin, state.checkout)
           : {};
         if (JSON.stringify(vigentes) === JSON.stringify(state.factores || {})) return;
-        const actualizado = withAmounts({ ...state, factores: vigentes });
+        const actualizado = withAmounts({
+          ...state,
+          factores: vigentes,
+          // Un descuento por porcentaje (cumpleaños, REGRESA10…) depende de los precios:
+          // con los nuevos factores hay que recalcularlo, no dejar el de antes.
+          promoDiscount: state.promoCode
+            ? calcPromoDiscount(state.promoCode, state.cart, state.checkin, state.checkout, state.nights, vigentes)
+            : 0,
+        });
         saveBookingState(actualizado);
         setBooking(actualizado);
       })

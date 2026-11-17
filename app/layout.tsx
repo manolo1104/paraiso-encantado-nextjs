@@ -69,7 +69,9 @@ export const metadata: Metadata = {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const headersList = await headers();
   const pathname = headersList.get('x-pathname') || '';
-  const isAdmin = pathname.startsWith('/admin');
+  // El check-in previo es una página privada (liga firmada, datos del huésped):
+  // va sin menú, pie, ventanas emergentes ni GTM, igual que el panel.
+  const paginaPrivada = pathname.startsWith('/admin') || pathname.startsWith('/checkin/');
   // `/en` o `/en/…`, no cualquier ruta que empiece con «en» (/encuesta salía en inglés).
   const lang = pathname === '/en' || pathname.startsWith('/en/') ? 'en' : 'es';
 
@@ -84,7 +86,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // El atributo `data-barra-movil` del <body> lo lee WhatsAppButton.module.css
   // para esconder el botón flotante en celular justo donde la barra ya ofrece
   // WhatsApp (si no, la barra se le encima y el mismo CTA sale dos veces).
-  const mostrarBarraMovil = !isAdmin && !esReserva && !esFichaSuite;
+  const mostrarBarraMovil = !paginaPrivada && !esReserva && !esFichaSuite;
 
   return (
     <html lang={lang} className={`${cormorant.variable} ${jost.variable}`}>
@@ -96,7 +98,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             Se decide aquí, en el servidor, con la ruta de la PRIMERA petición:
             quien entra por /admin no carga GTM en toda la sesión, que es justo
             lo que hace `pe_interno` en Clarity. */}
-        {!isAdmin && <script dangerouslySetInnerHTML={{ __html: `(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','GTM-N98DFD9V');` }} />}
+        {!paginaPrivada && <script dangerouslySetInnerHTML={{ __html: `(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','GTM-N98DFD9V');` }} />}
         {/* Microsoft Clarity (grabaciones). Se monta también en /admin: es su
             propia guarda la que sale temprano ahí y de paso marca el navegador
             como interno, para no medir al hotel como si fuera un huésped. */}
@@ -106,20 +108,20 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       </head>
       <body data-barra-movil={mostrarBarraMovil ? '1' : undefined}>
         {/* Google Tag Manager (noscript) */}
-        {!isAdmin && <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-N98DFD9V" height="0" width="0" style={{ display: 'none', visibility: 'hidden' }}></iframe></noscript>}
+        {!paginaPrivada && <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-N98DFD9V" height="0" width="0" style={{ display: 'none', visibility: 'hidden' }}></iframe></noscript>}
         {/* Fuera de /admin: su detector global de enlaces a wa.me contaba como
             contacto de huésped los clics del propio panel (p. ej. el de
             /admin/opinion), que entran a Google Ads como conversión. */}
-        {!isAdmin && <TrackingSetup />}
-        {!isAdmin && <ScrollReveal />}
-        {!isAdmin && <Navbar />}
+        {!paginaPrivada && <TrackingSetup />}
+        {!paginaPrivada && <ScrollReveal />}
+        {!paginaPrivada && <Navbar />}
         {children}
-        {!isAdmin && <Footer />}
-        {!isAdmin && <WhatsAppButton />}
+        {!paginaPrivada && <Footer />}
+        {!paginaPrivada && <WhatsAppButton />}
         {/* La barra se esconde sola en /reservar y /habitaciones/* según la URL
             del momento (components/StickyBar.tsx); aquí solo se excluye el panel. */}
-        {!isAdmin && <StickyBar />}
-        {!isAdmin && <ExitIntentPopup />}
+        {!paginaPrivada && <StickyBar />}
+        {!paginaPrivada && <ExitIntentPopup />}
       </body>
     </html>
   );

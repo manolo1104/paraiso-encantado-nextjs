@@ -239,6 +239,14 @@ export default function ReservasClient({ initialBookings }: Props) {
   const [cobrar, setCobrar] = useState<AdminBooking | null>(null);
   const [loading, setLoading] = useState(false);
   const [sendingId, setSendingId] = useState<string | null>(null);
+  // Folios con check-in previo hecho (para la etiqueta «✓ Check-in» de cada reserva).
+  const [conCheckin, setConCheckin] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    fetch('/api/admin/checkin')
+      .then(r => (r.ok ? r.json() : null))
+      .then(b => { if (b?.checkins) setConCheckin(new Set(Object.keys(b.checkins))); })
+      .catch(() => {});
+  }, []);
 
   // Fecha de HOY en la zona horaria del hotel (no UTC). 'en-CA' da formato YYYY-MM-DD.
   // En estado (no useMemo congelado): si se deja la pestaña abierta toda la noche,
@@ -563,6 +571,7 @@ export default function ReservasClient({ initialBookings }: Props) {
                 );
               })()}
               <ReservaTags notas={b.notas} />
+              {conCheckin.has(b.confirmacion) && <span className={styles.tagCheckin} title="El huésped ya hizo su check-in previo">✓ Check-in</span>}
               <div className={styles.mobileCardActions}>
                 <button className={`${styles.mobileCardBtn} ${styles.mobileCardBtnPrimary}`}
                   onClick={() => setModal({ mode: 'edit', booking: b })}>
@@ -645,6 +654,7 @@ export default function ReservasClient({ initialBookings }: Props) {
                       </div>
                     )}
                     <ReservaTags notas={b.notas} />
+              {conCheckin.has(b.confirmacion) && <span className={styles.tagCheckin} title="El huésped ya hizo su check-in previo">✓ Check-in</span>}
                   </td>
                   <td>{b.checkin}</td>
                   <td>{b.checkout}</td>

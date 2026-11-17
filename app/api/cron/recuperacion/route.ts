@@ -1,26 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { unaALaVez } from '@/lib/una-a-la-vez';
 import { Resend } from 'resend';
 import { getPendingIncomplete, markRecoverySent, type IncompleteBooking } from '@/lib/abandoned';
 import { buildRecoveryEmailHtml, recoverySubject } from '@/lib/email-recovery';
+import { decidirRecordatorio } from '@/lib/recuperacion-reglas';
 
 export const dynamic = 'force-dynamic';
 
 const FROM = process.env.RESEND_FROM || 'reservas@paraisoencantado.com';
 const SITE = 'https://www.paraisoencantado.com';
 
-// Ventanas de envío, medidas desde que el huésped dejó sus datos.
-const FIRST_AFTER_MIN = 60;        // recordatorio 1: 1 hora después
-const SECOND_AFTER_MIN = 24 * 60;  // recordatorio 2: 24 horas después
-// Más allá de esto ya no se insiste: deja de ser un recordatorio y se vuelve spam.
-const MAX_AGE_MIN = 5 * 24 * 60;   // 5 días
-
+// Cuándo sale cada recordatorio (1 h, 3 h, 24 h, 48 h): lib/recuperacion-reglas.ts
 const MAX_PER_RUN = 25;
-
-function minutesSince(iso: string): number {
-  const t = Date.parse(iso);
-  if (isNaN(t)) return Infinity;
-  return (Date.now() - t) / 60000;
-}
 
 function todayMX(): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -38,44 +29,50 @@ function resumeUrl(b: IncompleteBooking): string {
     recuperar: '1',
   });
   if (b.roomIds) params.set('rooms', b.roomIds);
+  // El total que anuncia el correo ya trae el descuento: la liga debe llevar el código
+  // para que /reservar lo aplique y el huésped vea lo mismo que le dijimos.
+  if (b.promoCode) params.set('promo', b.promoCode);
   return `${SITE}/reservar?${params.toString()}`;
 }
 
-/**
- * Decide qué recordatorio toca (o ninguno) para una reserva incompleta.
- * Reglas duras: nunca a fechas pasadas, nunca dos veces el mismo recordatorio.
- */
-function pickReminder(b: IncompleteBooking): 1 | 2 | null {
-  if (!b.email.includes('@')) return null;
-  if (b.checkin && b.checkin < todayMX()) return null; // la estadía ya pasó
-
-  const age = minutesSince(b.timestamp);
-  if (age > MAX_AGE_MIN) return null;
-
-  if (!b.recordatorio1 && age >= FIRST_AFTER_MIN) return 1;
-  if (b.recordatorio1 && !b.recordatorio2 && age >= SECOND_AFTER_MIN) return 2;
-  return null;
-}
+// Una corrida a la vez (ver lib/una-a-la-vez.ts).
+const correrUna = unaALaVez();
 
 export async function GET(req: NextRequest) {
-  const auth = req.headers.get('authorization');
   const secret = process.env.CRON_SECRET;
-  if (!secret || auth !== `Bearer ${secret}`) {
+  if (!secret || req.headers.get('authorization') !== `Bearer ${secret}`) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!process.env.RESEND_API_KEY) {
+  const r = await correrUna(() => correr(req));
+  if (r === 'ocupado') return NextResponse.json({ ok: false, error: 'Ya hay una corrida en curso' }, { status: 409 });
+  return r;
+}
+
+async function correr(req: NextRequest) {
+  // ?dry=1 dice a quién le tocaría cuál, sin mandar ni escribir nada.
+  const dry = req.nextUrl.searchParams.get('dry') === '1';
+  if (!process.env.RESEND_API_KEY && !dry) {
     return NextResponse.json({ error: 'RESEND_API_KEY no configurada' }, { status: 500 });
   }
 
-  const resend = new Resend(process.env.RESEND_API_KEY);
+  const resend = new Resend(process.env.RESEND_API_KEY || 're_dry_run');
   const pending = await getPendingIncomplete();
+  const hoy = todayMX();
+  const ahora = Date.now();
 
   let sent = 0, skipped = 0, errors = 0;
+  const plan: string[] = [];
 
   for (const b of pending) {
-    const variant = pickReminder(b);
-    if (!variant) { skipped++; continue; }
+    const decision = decidirRecordatorio(b, ahora, hoy);
+    if (!decision) { skipped++; continue; }
     if (sent >= MAX_PER_RUN) break;
+    const variant = decision.enviar;
+    if (dry) {
+      plan.push(`#${variant} → ${b.email.slice(0, 4)}*** (${b.checkin})${decision.saltar.length ? ` salta ${decision.saltar.join(',')}` : ''}`);
+      sent++;
+      continue;
+    }
 
     const data = {
       nombre: b.nombre,
@@ -95,15 +92,23 @@ export async function GET(req: NextRequest) {
         to: [b.email],
         subject: recoverySubject(data),
         html: buildRecoveryEmailHtml(data),
-      });
+      }, { idempotencyKey: `rec${variant}:${b.sessionId || b.row}:${b.email.toLowerCase()}` });
       if (error) {
-        console.error(`❌ recuperacion Resend: ${error.message} | to=${b.email}`);
+        console.error(`❌ recuperacion Resend: ${error.message} | to=${b.email.slice(0, 4)}***`);
         errors++;
+        // Dirección que Resend rechaza por inválida (p. ej. de prueba): no se reintenta
+        // cada 30 min; se dan por saltados este y los recordatorios que faltan.
+        if (error.name === 'validation_error' || /invalid/i.test(error.message)) {
+          for (let n = variant; n <= 4; n++) {
+            await markRecoverySent(b.row, n as 1 | 2 | 3 | 4, 'saltado').catch(() => {});
+          }
+        }
         continue;
       }
       // Se marca DESPUÉS del envío: si el proceso muere antes, el peor caso es
       // repetir un correo, no perderlo en silencio.
       await markRecoverySent(b.row, variant);
+      for (const n of decision.saltar) await markRecoverySent(b.row, n, 'saltado');
       sent++;
       console.log(`📧 recuperacion #${variant} → ${b.email.slice(0, 4)}*** (${b.checkin})`);
     } catch (e: any) {
@@ -112,5 +117,5 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ ok: true, candidatos: pending.length, sent, skipped, errors });
+  return NextResponse.json({ ok: true, dry, candidatos: pending.length, sent, skipped, errors, ...(dry ? { plan } : {}) });
 }

@@ -331,9 +331,36 @@ export interface CartItem {
 }
 
 // ── Coupon logic ─────────────────────────────────────────
-export type PromoCode = 'XILITLA50' | 'XILITLA3MX' | 'XILITLA2026PE';
+/** Códigos fijos: los conoce el código y cualquiera puede usarlos. */
+export type PromoFijo = 'XILITLA50' | 'XILITLA3MX' | 'XILITLA2026PE' | 'REGRESA10';
+/**
+ * Además de los fijos, los de cumpleaños (`CUMPLE-XXXXX`): uno por huésped, de un
+ * solo uso y con fecha límite. Esas reglas viven en la hoja `CodigosCumple`, así que
+ * el navegador solo reconoce el formato: quien dice si sigue vigente es el servidor
+ * (`/api/promo` al aplicarlo, `create-payment-intent` y `guest-info` al cobrar).
+ */
+export type PromoCode = PromoFijo | `CUMPLE-${string}`;
 
-export const VALID_PROMO_CODES: PromoCode[] = ['XILITLA50', 'XILITLA3MX', 'XILITLA2026PE'];
+// REGRESA10 es el que promete el correo de +30 días (lib/email-sequences.ts).
+// Estuvo fuera de esta lista hasta el 13 nov 2026: a quien lo usaba, /reservar le
+// contestaba «Código inválido».
+export const VALID_PROMO_CODES: PromoCode[] = ['XILITLA50', 'XILITLA3MX', 'XILITLA2026PE', 'REGRESA10'];
+
+/** Porcentaje del código de cumpleaños sobre las habitaciones (decisión del dueño, 13 nov 2026). */
+export const PCT_CUMPLE = 20;
+
+/** Sin 0/O, 1/I/L: se dictan por teléfono sin confusión. */
+export const ALFABETO_CUMPLE = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const CODIGO_CUMPLE_RE = /^CUMPLE-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{5}$/;
+
+/** Mayúsculas y sin espacios: «cumple- ab3 cd» → «CUMPLE-AB3CD». */
+export function normalizarCodigo(code: string): string {
+  return String(code || '').toUpperCase().replace(/\s+/g, '');
+}
+
+export function esCodigoCumple(code: string): boolean {
+  return CODIGO_CUMPLE_RE.test(normalizarCodigo(code));
+}
 
 export interface PromoValidation {
   valid: boolean;
@@ -341,8 +368,9 @@ export interface PromoValidation {
 }
 
 export function validatePromo(code: string, nights: number, cartLength: number): PromoValidation {
-  const upper = code.toUpperCase() as PromoCode;
-  if (!VALID_PROMO_CODES.includes(upper)) return { valid: false, error: '❌ Código inválido. Verifica e intenta de nuevo.' };
+  const upper = normalizarCodigo(code) as PromoCode;
+  // El de cumpleaños: aquí solo el formato; si existe y sigue vigente lo dice /api/promo.
+  if (!VALID_PROMO_CODES.includes(upper) && !esCodigoCumple(upper)) return { valid: false, error: '❌ Código inválido. Verifica e intenta de nuevo.' };
   if (cartLength === 0) return { valid: false, error: '❌ Agrega al menos una habitación primero.' };
   if (upper === 'XILITLA50' && nights < 3) return { valid: false, error: '❌ XILITLA50 aplica solo para reservas de 3 noches o más.' };
   if (upper === 'XILITLA3MX' && nights !== 3) return { valid: false, error: '❌ XILITLA3MX aplica únicamente para reservas de exactamente 3 noches.' };
@@ -394,6 +422,11 @@ export function calcPromoDiscount(
     }, 0);
   }
   if (code === 'XILITLA2026PE') return Math.round(subtotal * 0.10);
+  if (code === 'REGRESA10') return Math.round(subtotal * 0.10);
+  // Cumpleaños: 20% de las habitaciones al precio que ve el huésped, o sea DESPUÉS
+  // del precio dinámico (se suma a la rebaja de entre semana: un martes de $1,700
+  // queda en $1,360). Desayuno y extras no llevan descuento (calcAddonTotals).
+  if (esCodigoCumple(code)) return Math.round(subtotal * PCT_CUMPLE / 100);
   return 0;
 }
 

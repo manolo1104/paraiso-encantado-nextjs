@@ -11,6 +11,7 @@ import { parseNotas, joinNotas, extraTotal, type ExtraItem } from '@/lib/notas';
 import { normalizeMxPhone } from '@/lib/phone';
 import { splitRooms } from '@/lib/room-names';
 import styles from './Modal.module.css';
+import CheckinResumen from './CheckinResumen';
 
 const SUITES = [
   'Suite Flor de Liz 1','Suite Flor de Liz 2','Suite LindaVista','Jungla',
@@ -888,6 +889,9 @@ export default function ReservationModal({ booking, defaultCheckin, defaultRoom,
             </label>
           </div>
           </fieldset>
+
+          {/* Respuestas del check-in previo (fuera del fieldset: es solo lectura). */}
+          {booking?.confirmacion && <CheckinResumen folio={booking.confirmacion} />}
 
           {error && <p className={styles.error}>{error}</p>}
 

@@ -3,9 +3,12 @@ import { Resend } from 'resend';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { getAllBookings } from '@/lib/admin/sheets-admin';
+import { correosEnBaja, leerCheckins } from '@/lib/checkin';
 import { getEmailsSent, markEmailSent, type EmailSequenceType } from '@/lib/email-tracking';
 import {
   buildSurveyEmailHtml,
+  surveyEmailText,
+  surveySubject,
   buildReviewEmailHtml,
   buildReturnOfferEmailHtml,
   buildToursEmailHtml,
@@ -74,10 +77,15 @@ export async function GET(req: NextRequest) {
   const maxPastDate = shiftDate(today, -MAX_LOOKBACK_DAYS);
   const deadline = Date.now() + WALL_CLOCK_MS;
 
-  const [bookings, sentSet] = await Promise.all([
-    getAllBookings(),
-    getEmailsSent(),
-  ]);
+  let bookings: Awaited<ReturnType<typeof getAllBookings>>;
+  let sentSet: Set<string>;
+  try {
+    [bookings, sentSet] = await Promise.all([getAllBookings(), getEmailsSent()]);
+  } catch (e: any) {
+    // Sin saber a quién ya se le mandó NO se envía nada: la siguiente corrida reintenta.
+    console.error('[cron/email-sequences] no se pudo leer EmailsEnviados; corrida abortada:', e?.message || e);
+    return NextResponse.json({ ok: false, error: 'No se pudo leer la lista de enviados' }, { status: 503 });
+  }
 
   // Cargar PDF de guía de bienvenida (adjunto para el email del día de checkin)
   let welcomePdf: Buffer | null = null;
@@ -101,6 +109,16 @@ export async function GET(req: NextRequest) {
   // realmente (el corte por wall-clock puede detenerse a media página).
   let processedInPage = 0;
 
+  // Lista de bajas de promociones: se lee una sola vez por corrida y solo si hace falta.
+  let bajas: Set<string> | null = null;
+  async function enBaja(email: string): Promise<boolean> {
+    if (!bajas) {
+      try { bajas = correosEnBaja(await leerCheckins()); }
+      catch (e: any) { console.error('[cron/email-sequences] no se pudo leer la lista de bajas:', e?.message || e); return true; }
+    }
+    return bajas.has((email || '').trim().toLowerCase());
+  }
+
   const results = { sent: 0, skipped: 0, errors: 0, cutByTime: false, details: [] as string[] };
 
   async function send(
@@ -110,6 +128,7 @@ export async function GET(req: NextRequest) {
     subject: string,
     html: string,
     attachments?: { filename: string; content: Buffer }[],
+    text?: string,
   ) {
     const key = `${confirmacion}:${emailType}`;
     if (sentSet.has(key)) { results.skipped++; return; }
@@ -118,7 +137,10 @@ export async function GET(req: NextRequest) {
       // Resend v4 NO lanza excepción cuando el envío falla: devuelve { data, error }.
       // Hay que revisar `error` explícitamente; si no, un fallo se registraría como
       // "enviado" y el cliente nunca recibiría el correo (sin reintento).
-      const { data, error } = await resend.emails.send({ from: FROM, to: email, subject, html, attachments });
+      const { data, error } = await resend.emails.send(
+        { from: FROM, to: email, subject, html, attachments, ...(text ? { text } : {}) },
+        { idempotencyKey: key },   // si el aviso a la hoja falla, Resend no manda el mismo correo dos veces (24 h)
+      );
       if (error) {
         results.errors++;
         results.details.push(`✗ ${emailType} → ${email}: ${error.message}`);
@@ -190,13 +212,16 @@ export async function GET(req: NextRequest) {
     // Post-estancia: encuesta solo si la salida es reciente (ventana corta),
     // para no mandar encuestas atrasadas en el lote de recuperación.
     if (shiftDate(checkout, 1) <= today && today <= shiftDate(checkout, SURVEY_MAX_DAYS)) {
+      const datosEncuesta = {
+        customerName: b.cliente, confirmacion: b.confirmacion,
+        checkin, checkout, habitaciones: b.habitaciones,
+      };
       await send(
         b.confirmacion, b.email, 'post_day1',
-        `${first}, ¿cómo fue tu estancia en Paraíso Encantado?`,
-        buildSurveyEmailHtml({
-          customerName: b.cliente, confirmacion: b.confirmacion,
-          checkin, checkout, habitaciones: b.habitaciones,
-        }),
+        surveySubject(b.cliente),
+        buildSurveyEmailHtml(datosEncuesta),
+        undefined,
+        surveyEmailText(datosEncuesta),
       );
     }
 
@@ -212,7 +237,9 @@ export async function GET(req: NextRequest) {
     }
 
     // ── Post-estancia: +30 días ──────────────────────────────────────────
-    if (shiftDate(checkout, 30) <= today) {
+    // Es una promoción: quien pidió la baja (/api/baja) no la recibe. Si no se puede
+    // confirmar, mejor no mandarla; la siguiente corrida lo reintenta.
+    if (shiftDate(checkout, 30) <= today && !sentSet.has(`${b.confirmacion}:post_day30`) && !(await enBaja(b.email))) {
       await send(
         b.confirmacion, b.email, 'post_day30',
         `${first}, tu paraíso te espera — 10% de descuento exclusivo`,

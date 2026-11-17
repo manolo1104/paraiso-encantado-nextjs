@@ -6,9 +6,12 @@ import {
   calcDepositAmount,
   calcNights,
   VALID_PROMO_CODES,
+  esCodigoCumple,
+  normalizarCodigo,
   type CartItem,
   type PromoCode,
 } from '@/lib/booking';
+import { estadoCodigoCumple } from '@/lib/checkin';
 import { saveIncompleteBooking } from '@/lib/abandoned';
 import { getFactoresVigentes } from '@/lib/precios-vigentes';
 import { recortarFactores } from '@/lib/precios';
@@ -62,8 +65,16 @@ export async function POST(req: NextRequest) {
     let discount = 0;
     let appliedPromo = '';
     if (promoCode) {
-      const upper = String(promoCode).toUpperCase() as PromoCode;
-      if (VALID_PROMO_CODES.includes(upper)) {
+      const upper = normalizarCodigo(String(promoCode)) as PromoCode;
+      // El de cumpleaños (CUMPLE-XXXXX) solo cuenta si la hoja dice que sigue
+      // vigente y sin usar; se marca como usado al confirmar el pago.
+      let aplica = VALID_PROMO_CODES.includes(upper);
+      if (!aplica && esCodigoCumple(upper)) {
+        // Si la hoja falla, el lead se guarda igual (sin descuento): el cobro lo vuelve a validar.
+        try { aplica = await estadoCodigoCumple(upper) === 'vigente'; }
+        catch (e: any) { console.error('[guest-info] no se pudo validar el código:', e?.message || e); }
+      }
+      if (aplica) {
         discount = calcPromoDiscount(upper, cleanCart, checkin, checkout, nights, factores);
         appliedPromo = upper;
       }

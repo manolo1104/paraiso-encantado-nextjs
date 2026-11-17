@@ -59,6 +59,7 @@ export default function ExitIntentPopup() {
     pathname.startsWith('/reservar') ||
     pathname.startsWith('/admin') ||
     pathname.startsWith('/encuesta') ||
+    pathname.startsWith('/checkin') ||
     pathname.startsWith('/gracias-por-tu-opinion') ||
     pathname.includes('confirmacion');
 

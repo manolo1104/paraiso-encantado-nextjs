@@ -26,6 +26,9 @@ async function tick(): Promise<void> {
     const port = process.env.PORT || '3000';
     const res = await fetch(`http://127.0.0.1:${port}/api/cron/recuperacion`, {
       headers: { authorization: `Bearer ${secret}` },
+      // Una corrida colgada no debe quedarse esperando para siempre (la ruta ya
+      // rechaza corridas encimadas con 409, pero así el programador también avisa).
+      signal: AbortSignal.timeout(5 * 60_000),
     });
     const body: any = await res.json().catch(() => ({}));
     if (body?.sent || body?.errors) {

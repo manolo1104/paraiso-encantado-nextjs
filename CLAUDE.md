@@ -83,14 +83,46 @@ must stay stable or the guest sees their own suite as taken.
 ### Abandoned bookings (recovery)
 
 `lib/abandoned.ts` — sheet tab `ReservasIncompletas`, one row per hold session (upsert).
-`/api/cron/recuperacion` sends reminder 1 at +60 min and reminder 2 at +24 h, never past 5 days
-and never for a checkin already in the past; columns `Recordatorio1/2` are the dedup.
+`/api/cron/recuperacion` sends **4 reminders: +1 h, +3 h, +24 h, +48 h** (owner's decision, Nov 13 2026;
+it used to be 2), never past 5 days and never for a checkin already in the past; columns
+`Recordatorio1–4` (S–V) are the dedup. The timing rule is pure logic in `lib/recuperacion-reglas.ts`
+(`decidirRecordatorio`): if two are due at once (server was down) only the latest goes out and the
+other is marked `saltado`; nothing earlier than one already sent ever goes out. Rows from before the
+change whose reminder 2 went out ≥20 h after the lead count as the 24 h one. `?dry=1` lists who would
+get which, without sending or writing.
 `lib/recovery-scheduler.ts` triggers it every 30 min in-process (same reason as the email scheduler).
 Emails: `lib/email-recovery.ts`. No discounts on purpose.
 
 **Writes to Sheets use `USER_ENTERED`**, so any guest text starting with `= + - @` (typically a
 phone like `+52…`) is parsed as a formula and lands as `#ERROR!`. Guest fields go through
 `asText()` in `lib/sheets.ts`; `lib/abandoned.ts` uses `RAW` instead.
+
+### Pre-arrival check-in, birthday code (Nov 2026)
+
+- `lib/checkin-reglas.ts` — pure logic shared by browser, routes and tests: form options (`valor` is
+  what the sheet stores — never rename one with answers), `validarRespuestas`, the send windows
+  (`correoCheckinQueToca`) and the birthday window (`diasDesdeCumple`, Feb 29 → Feb 28).
+- `lib/checkin.ts` — server only: tabs `CheckIn` (one row per folio, resubmitting overwrites) and
+  `CodigosCumple` (one `CUMPLE-XXXXX` per email per year, written BEFORE sending, reused on retry);
+  signed links (`/checkin/{folio}.{hmac}`, `/api/baja?e=&f=`) with `ADMIN_JWT_SECRET` + a per-use
+  prefix. Test tabs: `CHECKIN_TAB`, `CUMPLE_TAB`.
+- Emails: check-in 1 the day before (10:00–21:00 MX, or the same morning 8:00–12:00 for late bookings),
+  check-in 2 on arrival day 12:00–15:00 (3 h before the 15:00 check-in) only if not done and ≥60 min
+  after #1. `/api/cron/checkin`, fired every 30 min by `lib/checkin-scheduler.ts`; dedup in
+  `EmailsEnviados` (`checkin_1`/`checkin_2`). Opening the page saves nothing (mail scanners open links).
+- Birthday: `/api/cron/cumpleanos`, fired by the daily 8:00 tick of `lib/email-scheduler.ts`. Consent =
+  the promo checkbox of the guest's MOST RECENT check-in; `/api/baja` turns it off.
+- **Birthday code money rule (owner, Nov 13 2026): 20% of the rooms AFTER dynamic pricing** (stacks
+  with the weekday discount: a $1,700 Tuesday → $1,360), breakfast/extras full price, one use, 60 days
+  to book. `calcPromoDiscount` knows the format; whether it is still valid is the sheet's call:
+  `/api/promo` (when applying in `/reservar`), `create-payment-intent` and `guest-info` (when charging)
+  call `estadoCodigoCumple`; both payment paths mark it used (`marcarCodigoUsado`, idempotent by folio).
+  `/reservar?promo=CODE` pre-fills and applies a code once the cart has a room.
+- `REGRESA10` (the +30-day email) was not in `VALID_PROMO_CODES` until Nov 13 2026: it said «Código inválido».
+- Admin: «✓ Check-in» tag in Reservas and the answers inside the booking detail (`CheckinResumen`,
+  `GET /api/admin/checkin`). `/checkin/*` renders without navbar/footer/popups/GTM and is not recorded by Clarity.
+- Survey (`/encuesta`): the star is saved on the guest's FIRST TOUCH (`parcial: true`), and the full
+  answer replaces that same row (`saveFeedback` upserts by folio; a late partial never overwrites a full one).
 
 ### Channel manager / iCal: REMOVED
 
@@ -179,4 +211,6 @@ Domain verification file: `app/.well-known/apple-developer-merchantid-domain-ass
 
 ## Key environment variables
 
-`GOOGLE_SHEETS_CREDENTIALS` (JSON), `GOOGLE_SHEET_ID`, `STRIPE_SECRET_KEY`, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`, `RESEND_API_KEY`, `ADMIN_JWT_SECRET` (JWT del admin — NO `JWT_SECRET`), `ADMIN_PASSWORD` or `ADMIN_PASSWORD_HASH` (login admin), `AGENT_API_TOKEN` (bot WhatsApp), `CRON_SECRET`, `ANTHROPIC_API_KEY`, `APPLE_PAY_DOMAIN_ASSOC` (optional, for Apple Pay domain verification), `PRECIOS_EMAIL_TO` (opcional, destinatarios del resumen diario de precios separados por coma), `RESEND_FROM` (opcional, remitente), `BOT_NOTIFY_URL` (URL pública del bot WhatsApp, ej. `https://wpp-agent-production-5329.up.railway.app` — usada por `lib/notify-bot.ts` para avisar al grupo Control Hotel de reservas del motor web; si falta, el aviso es no-op silencioso).
+`GOOGLE_SHEETS_CREDENTIALS` (JSON), `GOOGLE_SHEET_ID`, `STRIPE_SECRET_KEY`, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`, `RESEND_API_KEY`, `ADMIN_JWT_SECRET` (JWT del admin — NO `JWT_SECRET`), `ADMIN_PASSWORD` or `ADMIN_PASSWORD_HASH` (login admin), `AGENT_API_TOKEN` (bot WhatsApp), `CRON_SECRET`, `ANTHROPIC_API_KEY`, `APPLE_PAY_DOMAIN_ASSOC` (optional, for Apple Pay domain verification), `PRECIOS_EMAIL_TO` (opcional, destinatarios del resumen diario de precios separados por coma), `RESEND_FROM` (opcional, remitente), `BOT_NOTIFY_URL` (URL pública del bot WhatsApp, ej. `https://wpp-agent-production-5329.up.railway.app` — usada por `lib/notify-bot.ts` para avisar al grupo Control Hotel de reservas del motor web; si falta, el aviso es no-op silencioso), `DUENOS_EMAIL_TO` (opcional, correos de los dueños separados por coma para el aviso de cada reserva web; si falta: `ADMIN_EMAIL` + el Hotmail de Mario).
+
+**Aviso de reserva a los dueños (16 nov 2026).** Cada reserva web (send-confirmation o el webhook, el primero que la guarde) llama `avisarReservaWeb` (`lib/aviso-duenos.ts`): un correo corto a `DUENOS_EMAIL_TO` (pagó hoy / falta / total, precio de CADA noche por habitación, descuento, extras con monto, precio de lista vs dinámico, cliente) y el aviso al grupo Control Hotel por el bot con el mismo desglose. La lógica es pura en `lib/aviso-reserva.ts`: el precio por noche se recalcula con los factores guardados en `metadata.factores` del PaymentIntent (los vigentes AL COBRAR); si la suma no da `stayTotal`, el aviso dice «no cuadra, revisar en Stripe» en vez de mostrar números falsos. El bot imprime tal cual `rooms[].name` y `extras[]` (`agentes/whatsapp-agent/web-booking-notify.js`), así que el desglose viaja ahí y NO hace falta redesplegar Wpp Agent. Los dueños ya no van en copia oculta del correo del huésped.

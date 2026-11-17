@@ -19,7 +19,12 @@ const HEADERS = [
   'Checkin', 'Checkout', 'Noches', 'Adultos', 'Menores',
   'Habitaciones', 'RoomIds', 'Total', 'PagaHoy', 'PromoCode',
   'Notas', 'ComoNosConocio', 'Estado', 'Recordatorio1', 'Recordatorio2',
+  'Recordatorio3', 'Recordatorio4',
 ];
+
+/** Recordatorios de recuperación: 1 h, 3 h, 24 h y 48 h (columnas S, T, U, V). */
+export type NumRecordatorio = 1 | 2 | 3 | 4;
+const COL_RECORDATORIO: Record<NumRecordatorio, string> = { 1: 'S', 2: 'T', 3: 'U', 4: 'V' };
 
 export interface IncompleteBooking {
   timestamp: string;
@@ -42,6 +47,8 @@ export interface IncompleteBooking {
   estado: 'pendiente' | 'reservado';
   recordatorio1: string;
   recordatorio2: string;
+  recordatorio3: string;
+  recordatorio4: string;
   /** Fila real en la hoja (1-indexada) — para poder escribir de vuelta */
   row: number;
 }
@@ -50,7 +57,18 @@ async function ensureTab(): Promise<ReturnType<typeof getSheetsClient> extends P
   const client = await getSheetsClient();
   if (!client || !SHEET_ID) return null as any;
   try {
-    await client.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `${TAB}!A1` });
+    const res = await client.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `${TAB}!1:1` });
+    // La pestaña ya existía con 2 recordatorios: se completa el encabezado para
+    // que Recordatorio3/4 no queden en columnas sin nombre.
+    const actuales = (res.data.values?.[0] || []) as string[];
+    if (actuales.length < HEADERS.length) {
+      await client.spreadsheets.values.update({
+        spreadsheetId: SHEET_ID,
+        range: `${TAB}!A1`,
+        valueInputOption: 'RAW',
+        requestBody: { values: [HEADERS] },
+      });
+    }
   } catch {
     try {
       await client.spreadsheets.batchUpdate({
@@ -98,11 +116,13 @@ function rowToBooking(r: string[], rowNumber: number): IncompleteBooking {
     estado: (r[17] || 'pendiente') as IncompleteBooking['estado'],
     recordatorio1: r[18] || '',
     recordatorio2: r[19] || '',
+    recordatorio3: r[20] || '',
+    recordatorio4: r[21] || '',
     row: rowNumber,
   };
 }
 
-export type IncompleteInput = Omit<IncompleteBooking, 'timestamp' | 'estado' | 'recordatorio1' | 'recordatorio2' | 'row'>;
+export type IncompleteInput = Omit<IncompleteBooking, 'timestamp' | 'estado' | 'recordatorio1' | 'recordatorio2' | 'recordatorio3' | 'recordatorio4' | 'row'>;
 
 /**
  * Guarda (o actualiza) la reserva incompleta de una sesión. Nunca reabre una
@@ -115,7 +135,7 @@ export async function saveIncompleteBooking(data: IncompleteInput): Promise<void
 
   await withLock(async () => {
     try {
-      const res = await client.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `${TAB}!A:T` });
+      const res = await client.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `${TAB}!A:V` });
       const rows: string[][] = res.data.values || [];
 
       const now = new Date().toISOString();
@@ -123,15 +143,14 @@ export async function saveIncompleteBooking(data: IncompleteInput): Promise<void
         now, data.sessionId, data.nombre, data.email, data.telefono,
         data.checkin, data.checkout, String(data.noches), String(data.adultos), String(data.menores),
         data.habitaciones, data.roomIds, String(data.total), String(data.pagaHoy), data.promoCode,
-        data.notas, data.comoNosConocio, 'pendiente', '', '',
+        data.notas, data.comoNosConocio, 'pendiente', '', '', '', '',
       ];
 
       const idx = rows.findIndex((r, i) => i > 0 && (r[1] || '') === data.sessionId);
       if (idx > 0) {
         if ((rows[idx][17] || '') === 'reservado') return; // ya pagó: no reabrir
         // Conserva los recordatorios ya enviados para no repetirlos.
-        values[18] = rows[idx][18] || '';
-        values[19] = rows[idx][19] || '';
+        for (let c = 18; c <= 21; c++) values[c] = rows[idx][c] || '';
         await client.spreadsheets.values.update({
           spreadsheetId: SHEET_ID,
           range: `${TAB}!A${idx + 1}`,
@@ -141,7 +160,7 @@ export async function saveIncompleteBooking(data: IncompleteInput): Promise<void
       } else {
         await client.spreadsheets.values.append({
           spreadsheetId: SHEET_ID,
-          range: `${TAB}!A:T`,
+          range: `${TAB}!A:V`,
           valueInputOption: 'RAW',
           requestBody: { values: [values] },
         });
@@ -157,7 +176,7 @@ export async function getPendingIncomplete(): Promise<IncompleteBooking[]> {
   const client = await ensureTab();
   if (!client) return [];
   try {
-    const res = await client.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `${TAB}!A:T` });
+    const res = await client.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `${TAB}!A:V` });
     const rows: string[][] = res.data.values || [];
     return rows
       .map((r, i) => (i === 0 ? null : rowToBooking(r, i + 1)))
@@ -182,7 +201,7 @@ export async function markIncompleteAsBooked(opts: { sessionId?: string; email?:
 
   await withLock(async () => {
     try {
-      const res = await client.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `${TAB}!A:T` });
+      const res = await client.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `${TAB}!A:V` });
       const rows: string[][] = res.data.values || [];
       for (let i = 1; i < rows.length; i++) {
         const r = rows[i];
@@ -204,19 +223,23 @@ export async function markIncompleteAsBooked(opts: { sessionId?: string; email?:
   });
 }
 
-/** Anota que ya se envió el recordatorio 1 o 2 de una fila. */
-export async function markRecoverySent(row: number, which: 1 | 2): Promise<void> {
+/**
+ * Anota en la fila que el recordatorio ya salió (fecha ISO) o que se saltó
+ * (`saltado`: el servidor estuvo caído y ya tocaba uno posterior).
+ */
+export async function markRecoverySent(row: number, which: NumRecordatorio, valor?: string): Promise<void> {
   const client = await ensureTab();
   if (!client) return;
-  const col = which === 1 ? 'S' : 'T';
+  const col = COL_RECORDATORIO[which];
   try {
     await client.spreadsheets.values.update({
       spreadsheetId: SHEET_ID,
       range: `${TAB}!${col}${row}`,
-      valueInputOption: 'USER_ENTERED',
-      requestBody: { values: [[new Date().toISOString()]] },
+      valueInputOption: 'RAW', // texto ISO tal cual: Sheets no lo convierte en fecha
+      requestBody: { values: [[valor || new Date().toISOString()]] },
     });
   } catch (e: any) {
     console.error('❌ markRecoverySent:', e.message);
+    throw e; // quien llama debe saber que NO quedó anotado (antes se contaba como enviado sin más)
   }
 }

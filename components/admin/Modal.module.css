@@ -474,3 +474,18 @@
 }
 .successActionBtn:hover { opacity: 0.88; }
 .successActionBtn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* Check-in previo dentro del detalle de la reserva (components/admin/CheckinResumen.tsx) */
+.checkinBox {
+  margin: 4px 0 14px;
+  padding: 12px 14px;
+  background: #eef5ef;
+  border: 1px solid #cfe2d2;
+  border-radius: 10px;
+}
+.checkinTitulo { margin: 0 0 8px; font-size: 0.82rem; font-weight: 700; color: #2d6a3a; }
+.checkinLista { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 6px 16px; }
+.checkinLista div { min-width: 0; }
+.checkinLista dt { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; color: #6b7d6e; }
+.checkinLista dd { margin: 0; font-size: 0.85rem; color: #1f2a21; overflow-wrap: anywhere; }
+.checkinVacio { margin: 4px 0 14px; font-size: 0.8rem; color: #8a7d6b; }

@@ -19,6 +19,9 @@ import {
   calcCartSubtotal,
   calcPromoDiscount,
   validatePromo,
+  esCodigoCumple,
+  normalizarCodigo,
+  VALID_PROMO_CODES,
   calcDepositAmount,
   saveBookingState,
   formatMXN,
@@ -285,6 +288,12 @@ function ReservarPageInner() {
   const [promoDiscount, setPromoDiscount] = useState(0);
   const [promoError, setPromoError] = useState('');
   const [showPromoInput, setShowPromoInput] = useState(false);
+  // Código que llega en la liga (`?promo=`: correo de cumpleaños o de regreso).
+  // Se aplica solo en cuanto el huésped tiene una suite en el carrito.
+  const promoDeLiga = useRef('');
+  // Mientras se revisa el código de la liga, «Reservar» espera: si el huésped toca
+  // antes de que termine, el código se perdía al guardar la reserva sin él.
+  const [promoPendiente, setPromoPendiente] = useState(false);
 
   // ── UI ────────────────────────────────────────────────
   const [lightboxRoom, setLightboxRoom] = useState<BookingRoom | null>(null);
@@ -495,6 +504,14 @@ function ReservarPageInner() {
         });
       }
       if (restored.length > 0) pendingRestoreCart.current = restored;
+    }
+
+    const promoParam = normalizarCodigo(searchParams.get('promo') || '').slice(0, 20);
+    if (promoParam) {
+      promoDeLiga.current = promoParam;
+      setPromoInput(promoParam);
+      setShowPromoInput(true);
+      setPromoPendiente(true);
     }
 
     // Auto-buscar si hay fechas válidas; si no, pedirlas con el calendario.
@@ -723,10 +740,21 @@ function ReservarPageInner() {
   }
 
   // ── Promo ─────────────────────────────────────────────
-  function applyPromoCode(rawCode: string, source: 'input' | 'suggestion') {
-    const code = rawCode.trim().toUpperCase();
+  async function applyPromoCode(rawCode: string, source: 'input' | 'suggestion') {
+    const code = normalizarCodigo(rawCode);
     const { valid, error } = validatePromo(code, nights, cart.length);
     if (!valid) { setPromoError(error!); return; }
+    // El de cumpleaños es de un solo uso y vence: lo confirma el servidor.
+    if (esCodigoCumple(code)) {
+      try {
+        const r = await fetch(`/api/promo?code=${encodeURIComponent(code)}`);
+        const body = await r.json().catch(() => ({}));
+        if (!body?.valido) { setPromoError(body?.error || '❌ Código inválido. Verifica e intenta de nuevo.'); return; }
+      } catch {
+        setPromoError('❌ No pudimos revisar el código. Intenta de nuevo.');
+        return;
+      }
+    }
     setPromoCode(code as PromoCode);
     setPromoError('');
     const disc = calcPromoDiscount(code as PromoCode, cart, checkin, checkout, nights, factores);
@@ -735,8 +763,44 @@ function ReservarPageInner() {
   }
 
   function applyPromo() {
-    applyPromoCode(promoInput, 'input');
+    void applyPromoCode(promoInput, 'input');
   }
+
+  // El código de la liga se aplica cuando termina la primera búsqueda: cada
+  // búsqueda nueva borra la promo (triggerSearch), y quien llega del correo
+  // suele tocar «Reservar», que lleva directo al checkout sin pasar por el carrito.
+  useEffect(() => {
+    if (!promoDeLiga.current || searching || !checkin || !checkout) return;
+    const code = promoDeLiga.current;
+    promoDeLiga.current = '';
+    void (async () => {
+      try {
+        if (esCodigoCumple(code)) {
+          try {
+            const r = await fetch(`/api/promo?code=${encodeURIComponent(code)}`);
+            const body = await r.json().catch(() => ({}));
+            if (!body?.valido) { setPromoError(body?.error || '❌ Código inválido. Verifica e intenta de nuevo.'); return; }
+          } catch { return; }
+        } else if (!VALID_PROMO_CODES.includes(code as PromoCode)) {
+          setPromoError('❌ Código inválido. Verifica e intenta de nuevo.');
+          return;
+        }
+        setPromoCode(code as PromoCode);
+        setPromoError('');
+        trackEvent('PROMO_APPLIED', { code, source: 'liga' });
+      } finally {
+        setPromoPendiente(false);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searching, checkin, checkout]);
+
+  // Con la promo puesta, el descuento sigue al carrito (también al que se arma
+  // solo desde la liga del correo de recuperación, que no pasa por addToCart).
+  useEffect(() => {
+    if (promoCode) setPromoDiscount(calcPromoDiscount(promoCode, cart, checkin, checkout, nights, factores));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [promoCode, cart, factores]);
 
   // ── Totals ────────────────────────────────────────────
   const subtotal = calcCartSubtotal(cart, checkin, checkout, factores);
@@ -759,7 +823,7 @@ function ReservarPageInner() {
    */
   function goToCheckout(opciones?: { carrito?: CartItem[]; origen?: 'carrito' | 'reservar_esta' }) {
     const c = opciones?.carrito ?? cart;
-    if (c.length === 0 || !checkin || !checkout || searching) return;
+    if (c.length === 0 || !checkin || !checkout || searching || promoPendiente) return;
     // Block if any cart room is unavailable for current dates
     const hasUnavailableInCart = c.some(item => {
       const room = BOOKING_ROOMS.find(r => r.id === item.roomId);
@@ -794,7 +858,7 @@ function ReservarPageInner() {
 
   /** «Reservar esta»: solo si el carrito está vacío y todo el grupo cabe en esa suite. */
   function puedeReservarDirecto(room: BookingRoom): boolean {
-    return searched && !searching && !availabilityDegraded && cart.length === 0
+    return searched && !searching && !promoPendiente && !availabilityDegraded && cart.length === 0
       && !unavailable.includes(room.name) && adults + children <= room.maxGuests;
   }
 
@@ -1379,7 +1443,7 @@ function ReservarPageInner() {
                   <strong>Tu estancia califica: 3ª noche gratis</strong>
                   <p>Aplica el código XILITLA3MX y ahorra {formatMXN(potential3xSaving)}.</p>
                 </div>
-                <button className={styles.promoSuggestBtn} onClick={() => applyPromoCode('XILITLA3MX', 'suggestion')}>
+                <button className={styles.promoSuggestBtn} onClick={() => void applyPromoCode('XILITLA3MX', 'suggestion')}>
                   Aplicar
                 </button>
               </div>
@@ -1502,7 +1566,7 @@ function ReservarPageInner() {
 
             <button
               className={styles.checkoutBtn}
-              disabled={cart.length === 0 || !checkin || !checkout || !capacityOk || cartHasUnavailable}
+              disabled={cart.length === 0 || !checkin || !checkout || !capacityOk || cartHasUnavailable || promoPendiente}
               onClick={() => goToCheckout()}
             >
               {cart.length === 0

@@ -20,7 +20,7 @@ export interface WebBookingNotification {
   checkin?: string | null;
   checkout?: string | null;
   nights?: number;
-  guests?: number;
+  guests?: number | string;   // texto: «2 adultos · 1 menor» (el bot lo imprime tal cual)
   rooms?: Array<{ name: string; guestCount?: number }>;
   extras?: string[];   // "Desayuno americano (2 personas × 3 noches)", "Cancelación flexible (…)"
   total?: number;

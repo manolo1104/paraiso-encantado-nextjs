@@ -10,11 +10,16 @@ import {
   DESAYUNO_PRECIO,
   LATE_CHECKOUT_PRECIO,
   VALID_PROMO_CODES,
+  esCodigoCumple,
+  normalizarCodigo,
   type CartItem,
   type PromoCode,
 } from '@/lib/booking';
+import { estadoCodigoCumple } from '@/lib/checkin';
 import { getFactoresVigentes } from '@/lib/precios-vigentes';
 import { recortarFactores } from '@/lib/precios';
+import { excedeLimite, ipDe } from '@/lib/limite';
+import { factoresParaMeta } from '@/lib/aviso-reserva';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,7 +27,6 @@ export const dynamic = 'force-dynamic';
 const MIN_AMOUNT_CENTS = 1000; // $10 MXN
 
 export async function POST(req: NextRequest) {
-  const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
   try {
     const body = await req.json();
     const { cart, checkin, checkout, promoCode, customerEmail, customerName, bookingDetails, addons } = body;
@@ -67,8 +71,38 @@ export async function POST(req: NextRequest) {
     let discount = 0;
     let appliedPromo: PromoCode | null = null;
     if (promoCode) {
-      const upper = String(promoCode).toUpperCase() as PromoCode;
+      const upper = normalizarCodigo(String(promoCode)) as PromoCode;
       if (VALID_PROMO_CODES.includes(upper)) {
+        discount = calcPromoDiscount(upper, cleanCart, checkin, checkout, nights, factores);
+        appliedPromo = upper;
+      } else if (esCodigoCumple(upper)) {
+        // El de cumpleaños (CUMPLE-XXXXX) solo cuenta si la hoja dice que sigue
+        // vigente y sin usar; se marca como usado al confirmar el pago.
+        // Este endpoint es público y confirma si un código existe: límite por IP.
+        if (excedeLimite(`cumple-pi:${ipDe(req)}`, 20, 10 * 60_000)) {
+          return NextResponse.json({ error: 'demasiados_intentos', mensaje: 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.' }, { status: 429 });
+        }
+        let estado: Awaited<ReturnType<typeof estadoCodigoCumple>>;
+        try {
+          // Lectura fresca: aquí se decide cuánto se cobra.
+          estado = await estadoCodigoCumple(upper, undefined, { fresco: true });
+        } catch (e: any) {
+          // Sin poder confirmarlo NO se cobra con descuento a ciegas ni sin él a espaldas
+          // del huésped: se le pide reintentar o quitar el código.
+          console.error('❌ create-payment-intent: no se pudo validar el código de cumpleaños:', e?.message || e);
+          return NextResponse.json({
+            error: 'codigo_no_verificable',
+            mensaje: 'No pudimos validar tu código en este momento. Inténtalo en un minuto o continúa sin el código.',
+          }, { status: 503 });
+        }
+        if (estado !== 'vigente') {
+          // Antes se ignoraba en silencio y la pantalla seguía mostrando el descuento
+          // mientras Stripe cobraba el precio completo.
+          return NextResponse.json({
+            error: 'codigo_no_vigente',
+            mensaje: estado === 'usado' ? 'Tu código de cumpleaños ya se usó.' : estado === 'vencido' ? 'Tu código de cumpleaños ya venció.' : 'Tu código de cumpleaños no es válido.',
+          }, { status: 409 });
+        }
         discount = calcPromoDiscount(upper, cleanCart, checkin, checkout, nights, factores);
         appliedPromo = upper;
       }
@@ -105,6 +139,9 @@ export async function POST(req: NextRequest) {
       .join('|')
       .slice(0, 480);
 
+    // Se crea aquí y no al entrar: si falta la llave, el error sale como JSON (antes
+    // era un 500 vacío) y las validaciones de arriba (códigos, fechas) corren igual.
+    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
     const paymentIntent = await stripe.paymentIntents.create({
       amount: amountCents,
       currency: 'mxn',
@@ -137,6 +174,9 @@ export async function POST(req: NextRequest) {
         lateCheckoutTotal: String(addonTotals.lateCheckout),
         cancelacionFlexible: String(addonTotals.cancelacionFlexible),
         rooms: roomsMeta,
+        // Precio dinámico de ESAS noches al momento de cobrar («fecha:factor;…»): con esto
+        // el aviso a los dueños desglosa el precio exacto de cada noche (lib/aviso-reserva.ts).
+        factores: factoresParaMeta(factores),
         customerEmail: customerEmail || '',
         customerName: customerName || '',
       },
@@ -151,6 +191,10 @@ export async function POST(req: NextRequest) {
       pending,
       isDeposit,
       factores,
+      // Lo que el servidor sí aplicó: la pantalla de pago lo usa para mostrar
+      // exactamente lo que Stripe va a cobrar.
+      promoCode: appliedPromo || '',
+      promoDiscount: Math.round(discount),
     });
   } catch (e: any) {
     console.error('❌ create-payment-intent error:', e.message, '| STRIPE_KEY_SET:', !!process.env.STRIPE_SECRET_KEY, '| STRIPE_KEY_PREFIX:', process.env.STRIPE_SECRET_KEY?.slice(0, 7));

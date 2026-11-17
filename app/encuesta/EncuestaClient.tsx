@@ -13,7 +13,7 @@
  *   reseña pública a quien la pasó mal es la forma más rápida de conseguir una
  *   reseña de una estrella.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import styles from './encuesta.module.css';
 import { ESCALAS, TOUR, LLEGADA, ABIERTA, NPS } from './preguntas';
@@ -34,6 +34,22 @@ export default function EncuestaClient({
   const [enviando, setEnviando] = useState(false);
   const [enviado, setEnviado] = useState(false);
   const [error, setError] = useState('');
+  // La estrella se guarda al PRIMER TOQUE de la persona en la página (no al
+  // abrirla: los antivirus de correo abren todas las ligas). Hasta nov 2026 solo
+  // se guardaba con la encuesta completa y quien no terminaba no dejaba nada.
+  const [toco, setToco] = useState(false);
+  useEffect(() => {
+    if (!toco || !conf || rating < 1 || enviado || enviando) return;
+    const t = setTimeout(() => {
+      fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conf, rating, parcial: true }),
+        keepalive: true,
+      }).catch(() => {});
+    }, 600);
+    return () => clearTimeout(t);
+  }, [toco, rating, conf, enviado, enviando]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -98,7 +114,12 @@ export default function EncuestaClient({
   }
 
   return (
-    <form onSubmit={handleSubmit} className={styles.card}>
+    <form
+      onSubmit={handleSubmit}
+      className={styles.card}
+      onPointerDownCapture={() => setToco(true)}
+      onKeyDownCapture={() => setToco(true)}
+    >
       <p className={styles.eyebrow}>Un minuto{conf ? ` · Reserva ${conf}` : ''}</p>
       <h1 className={styles.title}>¿Cómo estuvo tu <em>estancia</em>?</h1>
       <p className={styles.body}>

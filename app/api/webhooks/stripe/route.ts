@@ -3,9 +3,10 @@ import Stripe from 'stripe';
 import { Resend } from 'resend';
 import { addBookingToSheet, blockDates, removeTemporaryBlock, findConfirmationByPaymentIntent } from '@/lib/sheets';
 import { markIncompleteAsBooked } from '@/lib/abandoned';
+import { marcarCodigoUsado } from '@/lib/checkin';
 import { buildEmailHtml } from '@/lib/email';
 import { extrasDesdeStripe, joinNotas } from '@/lib/notas';
-import { notifyBotOfWebBooking } from '@/lib/notify-bot';
+import { avisarReservaWeb } from '@/lib/aviso-duenos';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -48,6 +49,10 @@ export async function POST(req: NextRequest) {
     // Idempotencia: si ya está registrada (p.ej. send-confirmation ya corrió), salir.
     const existing = await findConfirmationByPaymentIntent(pi.id);
     if (existing) {
+      // Reintento del aviso a la hoja por si la primera vez falló (idempotente por folio).
+      if (pi.metadata?.promoCode) {
+        await marcarCodigoUsado(pi.metadata.promoCode, existing).catch(() => {});
+      }
       return NextResponse.json({ received: true, alreadyRecorded: existing });
     }
 
@@ -128,17 +133,18 @@ export async function POST(req: NextRequest) {
     // escriba a alguien que ya pagó (este webhook es la red de seguridad
     // cuando el navegador no alcanzó a llamar a send-confirmation).
     await markIncompleteAsBooked({ sessionId: md.sessionId, email, checkin }).catch(() => {});
+    // Código de cumpleaños: de un solo uso. Idempotente por folio (send-confirmation hace lo mismo).
+    if (md.promoCode) await marcarCodigoUsado(md.promoCode, confirmationNumber).catch(() => {});
 
     // Email de confirmación (red de seguridad: el cliente no completó el flujo normal)
     if (process.env.RESEND_API_KEY && email && email.includes('@')) {
       try {
         const resend = new Resend(process.env.RESEND_API_KEY);
         const from = process.env.RESEND_FROM || 'reservas@paraisoencantado.com';
-        const adminTo = process.env.ADMIN_EMAIL || 'reservas@paraisoencantado.com';
+        // Sin copia oculta a los dueños: les llega su propio resumen (lib/aviso-duenos.ts).
         await resend.emails.send({
           from,
           to: [email],
-          bcc: Array.from(new Set([adminTo, 'marioarturocovarrubias@hotmail.com'])),
           subject: `Tu estadía está confirmada — ${confirmationNumber}`,
           html: buildEmailHtml({
             customerName: name, confirmationNumber, paymentIntentId: pi.id,
@@ -155,26 +161,15 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Avisar al bot de WhatsApp para publicar la reserva en el grupo Control Hotel.
+    // Aviso a los dueños (correo con desglose) y al grupo Control Hotel (WhatsApp).
     // Best-effort: no bloquea la respuesta al webhook de Stripe.
-    try {
-      await notifyBotOfWebBooking({
-        confirmationNumber,
-        customerName: name,
-        customerPhone: phone || '',
-        email,
-        checkin, checkout, nights, guests: adults + minors,
-        rooms: rooms.map(r => ({ name: r.name, guestCount: r.guestCount })),
-        extras: extras.map(e => `${e.nombre} (${e.detalle})`),
-        total: Math.round(stayTotal),
-        amountPaid: Math.round(depositPaid),
-        pending: Math.max(0, Math.round(pending)),
-        isDeposit,
-        paymentIntentId: pi.id,
-      });
-    } catch (e: any) {
-      console.warn('⚠️ [webhook] Aviso al grupo (WhatsApp) omitido:', e?.message);
-    }
+    await avisarReservaWeb(md, {
+      folio: confirmationNumber,
+      nombre: name,
+      telefono: phone || '',
+      email,
+      paymentIntentId: pi.id,
+    }).catch((e: any) => console.warn('⚠️ [webhook] aviso de reserva omitido:', e?.message));
 
     console.log(`✅ [webhook] Reserva recuperada y guardada: ${confirmationNumber} (${pi.id})`);
     return NextResponse.json({ received: true, created: confirmationNumber });

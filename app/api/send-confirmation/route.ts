@@ -5,7 +5,8 @@ import { Resend } from 'resend';
 import Stripe from 'stripe';
 import { addBookingToSheet, blockDates, removeTemporaryBlock, findConfirmationByPaymentIntent } from '@/lib/sheets';
 import { markIncompleteAsBooked } from '@/lib/abandoned';
-import { notifyBotOfWebBooking } from '@/lib/notify-bot';
+import { marcarCodigoUsado } from '@/lib/checkin';
+import { avisarReservaWeb } from '@/lib/aviso-duenos';
 import { buildEmailHtml } from '@/lib/email';
 import { extrasDesdeStripe, joinNotas } from '@/lib/notas';
 
@@ -39,6 +40,12 @@ export async function POST(req: NextRequest) {
     const existing = await findConfirmationByPaymentIntent(pi.id);
     if (existing) {
       console.log(`↩️  Reserva ya existe para ${pi.id} → ${existing} (no se duplica)`);
+      // Si la primera vez falló el aviso a la hoja, el código de cumpleaños quedaría
+      // reutilizable para siempre: se reintenta aquí (es idempotente por folio).
+      if (pi.metadata?.promoCode) {
+        await marcarCodigoUsado(pi.metadata.promoCode, existing)
+          .catch((e: any) => console.error('❌ marcarCodigoUsado (reintento):', e.message));
+      }
       return NextResponse.json({ status: 'ok', confirmationNumber: existing, duplicate: true });
     }
 
@@ -120,6 +127,12 @@ export async function POST(req: NextRequest) {
     markIncompleteAsBooked({ sessionId, email, checkin: checkin ?? undefined })
       .catch((e: any) => console.error('❌ markIncompleteAsBooked:', e.message));
 
+    // 7c. Código de cumpleaños: de un solo uso (el webhook hace lo mismo; es idempotente por folio).
+    if (md.promoCode) {
+      await marcarCodigoUsado(md.promoCode, confirmationNumber)
+        .catch((e: any) => console.error('❌ marcarCodigoUsado:', e.message));
+    }
+
     // 8. Email (opcional)
     if (!resend) {
       console.warn('⚠️ RESEND_API_KEY no configurada — email omitido');
@@ -153,14 +166,13 @@ export async function POST(req: NextRequest) {
         }
 
         const from    = process.env.RESEND_FROM || 'reservas@paraisoencantado.com';
-        const adminTo = process.env.ADMIN_EMAIL || 'reservas@paraisoencantado.com';
-        const bcc     = Array.from(new Set([adminTo, 'marioarturocovarrubias@hotmail.com']));
+        // Los dueños ya no reciben copia oculta de este correo: les llega su propio
+        // resumen con el desglose (paso 9, lib/aviso-duenos.ts).
 
         // Resend v4: errors are returned in the response object, NOT thrown
         const { data, error: resendError } = await resend.emails.send({
           from,
           to: [email],
-          bcc,
           subject: `Tu estadía está confirmada — ${confirmationNumber}`,
           html,
           ...(welcomePdf ? {
@@ -181,26 +193,17 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 9. Avisar al bot de WhatsApp para que publique la reserva en el grupo Control Hotel.
-    //    Best-effort: nunca bloquea ni rompe la confirmación al cliente.
-    try {
-      await notifyBotOfWebBooking({
-        confirmationNumber,
-        customerName,
-        customerPhone: customerPhone || '',
-        email,
-        checkin, checkout, nights, guests,
-        rooms: normalizedRooms.map((r: any) => ({ name: r.name, guestCount: r.guestCount })),
-        extras: extras.map(e => `${e.nombre} (${e.detalle})`),
-        total: Math.round(stayTotal),
-        amountPaid: Math.round(depositPaid),
-        pending: Math.max(0, Math.round(pending)),
-        isDeposit: isDepositFinal,
-        paymentIntentId: pi.id,
-      });
-    } catch (e: any) {
-      console.warn('⚠️ Aviso al grupo (WhatsApp) omitido:', e?.message);
-    }
+    // 9. Aviso a los dueños (correo con el desglose por noche) y al grupo Control Hotel
+    //    (WhatsApp, vía el bot). Best-effort: nunca rompe la confirmación al cliente.
+    await avisarReservaWeb(md, {
+      folio: confirmationNumber,
+      nombre: customerName,
+      telefono: customerPhone || '',
+      email,
+      notas: notes || '',
+      comoNosConocio: howDidYouHear || '',
+      paymentIntentId: pi.id,
+    }).catch((e: any) => console.warn('⚠️ aviso de reserva omitido:', e?.message));
 
     return NextResponse.json({ status: 'ok', confirmationNumber });
   } catch (e: any) {

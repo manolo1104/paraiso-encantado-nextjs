@@ -43,6 +43,8 @@ const SNIPPET = `
       return;
     }
     try { if (localStorage.getItem('pe_interno') === '1') return; } catch (e) {}
+    // El check-in previo trae datos del huésped y su liga privada en la URL: no se graba.
+    if (location.pathname.indexOf('/checkin/') === 0) return;
 
     (function(c,l,a,r,i,t,y){
       c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};

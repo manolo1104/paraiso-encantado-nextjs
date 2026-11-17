@@ -23,6 +23,8 @@ export default function PoliticaPrivacidad() {
         <section>
           <h2>Información que Recopilamos</h2>
           <p>Recopilamos únicamente la información necesaria para procesar su reservación: nombre completo, correo electrónico, número de teléfono y datos de pago. Los datos de pago son procesados de forma segura por Stripe y no son almacenados en nuestros servidores.</p>
+          <p><strong>Check-in previo (opcional).</strong> Antes de su llegada le enviamos un formulario por correo. Si lo llena, guardamos lo que usted nos cuente: estado o país y ciudad de procedencia, motivo del viaje, con quién viaja, hora aproximada de llegada, si es su primera visita a la Huasteca, cómo nos conoció, fecha de nacimiento (opcional) y peticiones especiales (opcional).</p>
+          <p><strong>Datos de salud.</strong> El campo de peticiones es de texto libre. Si usted decide contarnos ahí una alergia u otra condición de salud (dato personal sensible), la usamos únicamente para atenderle durante su estancia. Al enviar el formulario nos da su consentimiento expreso para ello; puede pedirnos que lo borremos escribiendo a reservas@paraisoencantado.com.</p>
         </section>
 
         <section>
@@ -32,13 +34,15 @@ export default function PoliticaPrivacidad() {
             <li>Confirmar y gestionar su reservación</li>
             <li>Comunicarnos con usted respecto a su estadía</li>
             <li>Enviar confirmaciones y facturas</li>
+            <li>Preparar su llegada con lo que nos cuente en el check-in previo</li>
             <li>Mejorar nuestros servicios (datos anónimos y agregados)</li>
           </ul>
+          <p><strong>Finalidad secundaria, solo con su autorización:</strong> felicitarle en su cumpleaños con un beneficio (un código de descuento para su próxima reserva) y enviarle promociones del hotel. Solo lo hacemos si marca la casilla correspondiente en el check-in. Puede negarse dejándola sin marcar, o darse de baja en cualquier momento con el enlace «Darme de baja» que incluye cada correo de promoción, sin que eso afecte su reservación.</p>
         </section>
 
         <section>
           <h2>Compartición de Datos</h2>
-          <p>No vendemos, cedemos ni compartimos su información personal con terceros, excepto cuando sea requerido por ley o sea estrictamente necesario para procesar su reservación (e.g., procesador de pagos).</p>
+          <p>No vendemos, cedemos ni compartimos su información personal con terceros, excepto cuando sea requerido por ley o sea estrictamente necesario para procesar su reservación (e.g., procesador de pagos). Para operar usamos proveedores que tratan los datos por cuenta del hotel: Stripe (pagos), Google (almacenamiento de reservas y respuestas), Resend (envío de correos) y Railway (alojamiento del sitio).</p>
         </section>
 
         <section>
@@ -54,7 +58,8 @@ export default function PoliticaPrivacidad() {
           <p>Conforme a la Ley Federal de Protección de Datos Personales en Posesión de los Particulares (LFPDPPP), usted tiene derecho de Acceso, Rectificación, Cancelación y Oposición (ARCO) sobre sus datos personales. Contáctenos en <a href="mailto:reservas@paraisoencantado.com">reservas@paraisoencantado.com</a>.</p>
         </section>
 
-        <p className={styles.lastUpdate}>Última actualización: Octubre 2026</p>
+        {/* Cambiar junto con AVISO_VERSION de lib/checkin-reglas.ts: se guarda con cada check-in. */}
+        <p className={styles.lastUpdate}>Última actualización: 16 de noviembre de 2026</p>
         <Link href="/" className={styles.backBtn}>← Volver al inicio</Link>
       </div>
     </main>
