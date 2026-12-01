@@ -148,8 +148,16 @@ export async function renderPdf(html) {
   const browser = await getBrowser();
   const page = await browser.newPage();
   try {
-    await page.setContent(html, { waitUntil: 'load', timeout: 20000 });
-    const pdf = await page.pdf({ format: 'Letter', printBackground: true, margin: { top: '0', bottom: '0', left: '0', right: '0' } });
+    // Las fotos del optimizador del sitio se piden en JPG: Chromium mete un JPG al PDF tal
+    // cual, pero un AVIF/WebP lo vuelve a guardar SIN compresión (PDF de ~5 MB en vez de ~1 MB).
+    await page.setRequestInterception(true);
+    page.on('request', (req) => {
+      const headers = req.url().includes('/_next/image') ? { ...req.headers(), accept: 'image/jpeg' } : undefined;
+      req.continue(headers ? { headers } : undefined).catch(() => {});
+    });
+    // networkidle0: espera las fotos de las suites y las fuentes del diseño del panel.
+    await page.setContent(html, { waitUntil: 'networkidle0', timeout: 30000 }).catch(() => page.setContent(html, { waitUntil: 'load', timeout: 20000 }));
+    const pdf = await page.pdf({ format: 'Letter', printBackground: true, preferCSSPageSize: true, margin: { top: '0', bottom: '0', left: '0', right: '0' } });
     return Buffer.from(pdf);
   } finally {
     await page.close().catch(() => {});

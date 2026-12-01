@@ -24,7 +24,7 @@ import {
 } from './quote-flow.js';
 import { formatMXN, formatDateLongEs, formatTimeMx, mxTodayYmd, nightsBetween } from './format-mx.js';
 import { digitsOnly, extractDigitsFromJid, normalizeMxCandidates } from './phone.js';
-import { crearLigasPago, guardarEnPanel, enviarCorreo, agregarListaEspera } from './pagos-wa.js';
+import { crearLigasPago, guardarEnPanel, enviarCorreo, agregarListaEspera, htmlDocumentoPanel } from './pagos-wa.js';
 import { htmlCotizacion, renderPdf } from './documentos.js';
 import { apagarLigasDe } from './confirmacion-wa.js';
 
@@ -1652,7 +1652,20 @@ async function createReservationQuote(toolInput, { userId, userName, contactNumb
   const bankInfo = getBankInfo();
   let documento = null;
   try {
-    const pdf = await renderPdf(htmlCotizacion(quoteView, { ligas: quoteView.paymentLinks || null, banco: bankInfo }));
+    // Mismo diseño que el PDF del panel; si la página no responde, el PDF sencillo.
+    const htmlPanel = await htmlDocumentoPanel({
+      tipo: 'cotizacion', folio, cliente: guestName,
+      suites: resolvedRooms.map(r => r.backendName || r.name),
+      checkin, checkout, noches: nights, huespedes: peak.guests,
+      total: amounts.total, anticipo: amounts.deposit,
+      pago: {
+        ligaAnticipo: quoteView.paymentLinks?.anticipo ? { url: quoteView.paymentLinks.anticipo.url, monto: quoteView.paymentLinks.anticipo.monto } : null,
+        ligaTotal: quoteView.paymentLinks?.total ? { url: quoteView.paymentLinks.total.url, monto: quoteView.paymentLinks.total.monto } : null,
+        banco: bankInfo,
+        apartadoHasta: holdExpiresAt ? `${formatTimeMx(new Date(holdExpiresAt))} del ${formatDateLongEs(mxTodayYmd(new Date(holdExpiresAt)))}` : null
+      }
+    });
+    const pdf = await renderPdf(htmlPanel || htmlCotizacion(quoteView, { ligas: quoteView.paymentLinks || null, banco: bankInfo }));
     documento = { filename: `Cotizacion-${folio}.pdf`, mimetype: 'application/pdf', data: pdf.toString('base64'), caption: `Cotización ${folio}` };
   } catch (err) {
     console.warn(`⚠️ PDF de cotización ${folio}:`, err.message);

@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import { Plus, Send, MessageSquare, RefreshCw, Loader2, X, Download, Pencil, Trash2, ChevronDown, ChevronUp, Search } from 'lucide-react';
-import { buildBookingHtml } from '@/lib/booking-html';
+import { buildBookingHtml, SUITE_IMAGES } from '@/lib/booking-html';
 import type { TourItem } from '@/lib/booking-html';
 import type { AdminQuote } from '@/lib/admin/sheets-admin';
 import { BOOKING_ROOMS } from '@/lib/booking';
@@ -150,21 +150,7 @@ function joinNotas(cliente: string, interno: string, tours: TourItem[] = [], paq
   });
 }
 
-const SUITE_IMAGES: Record<string, string> = {
-  'Suite Flor de Liz 1': '/images/FLOR DE LIS 1/PORTADA.jpg',
-  'Suite Flor de Liz 2': '/images/FLOR DE LIS 2/PORTADA.jpeg',
-  'Suite LindaVista': '/images/LINDAVISTA/PORTADA.jpg',
-  'Jungla': '/images/JUNGLA/PORTADA.JPG',
-  'Suite Lajas': '/images/LAJAS/PORTADA.jpg',
-  'Lirios 1': '/images/LIRIOS 1/PORTADA.jpg',
-  'Lirios 2': '/images/LIRIOS 2/PORTADA.jpg',
-  'Orquídeas 2': '/images/ORQUIDEAS 2/PORTADA.jpg',
-  'Orquídeas Doble': '/images/ORQUIDEAS DOBLE/PORTADA.jpg',
-  'Orquídeas 3': '/images/ORQUIDEAS 3/PORTADA.jpg',
-  'Bromelias': '/images/BROMELIAS 1/PORTADA.jpg',
-  'Helechos 1': '/images/HELECHOS 1/PORTADA.jpg',
-  'Helechos 2': '/images/HELECHOS 2/PORTADA.jpg',
-};
+// SUITE_IMAGES vive en lib/booking-html.ts (lo comparte el PDF de WhatsApp).
 
 // ── PDF Confirmación de reserva v2 ──────────────────────────────────────────
 export function printBookingPDF(b: {

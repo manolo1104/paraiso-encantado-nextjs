@@ -27,6 +27,41 @@ export function calcCancelDate72h(checkin: string): string {
   return `${d.getDate()} de ${months[d.getMonth()]} ${d.getFullYear()} a las 11:59 PM`;
 }
 
+/** Portada de cada suite (nombres como en la hoja/panel). La usan el panel y el PDF de WhatsApp. */
+export const SUITE_IMAGES: Record<string, string> = {
+  'Suite Flor de Liz 1': '/images/FLOR DE LIS 1/PORTADA.jpg',
+  'Suite Flor de Liz 2': '/images/FLOR DE LIS 2/PORTADA.jpeg',
+  'Suite LindaVista': '/images/LINDAVISTA/PORTADA.jpg',
+  'Jungla': '/images/JUNGLA/PORTADA.JPG',
+  'Suite Lajas': '/images/LAJAS/PORTADA.jpg',
+  'Lirios 1': '/images/LIRIOS 1/PORTADA.jpg',
+  'Lirios 2': '/images/LIRIOS 2/PORTADA.jpg',
+  'Orquídeas 2': '/images/ORQUIDEAS 2/PORTADA.jpg',
+  'Orquídeas Doble': '/images/ORQUIDEAS DOBLE/PORTADA.jpg',
+  'Orquídeas 3': '/images/ORQUIDEAS 3/PORTADA.jpg',
+  'Bromelias': '/images/BROMELIAS 1/PORTADA.jpg',
+  'Helechos 1': '/images/HELECHOS 1/PORTADA.jpg',
+  'Helechos 2': '/images/HELECHOS 2/PORTADA.jpg',
+};
+
+/** Las 3 fotos del PDF (misma regla que el panel): suite 1, suite 2 o terraza, suite 3 o fachada. */
+export function imagenesDeSuites(
+  suites: string[], baseUrl: string, opts: { optimizar?: boolean } = {},
+): { suiteImgSrc: string; suiteImgSrc2: string; suiteImgSrc3: string } {
+  // optimizar: pasa la foto por /_next/image (≈150 KB en vez de varios MB) — para PDFs que
+  // viajan por WhatsApp y correo. El panel imprime con las originales.
+  const url = (ruta: string) => opts.optimizar
+    ? `${baseUrl}/_next/image?url=${encodeURIComponent(ruta)}&w=1080&q=70`
+    : encodeURI(`${baseUrl}${ruta}`);
+  const TERRAZA = url('/images/Areas comunes/terraza.jpg');
+  const FACHADA = url('/images/Areas comunes/DSC09456-HDR.jpg');
+  return {
+    suiteImgSrc: suites[0] && SUITE_IMAGES[suites[0]] ? url(SUITE_IMAGES[suites[0]]) : '',
+    suiteImgSrc2: suites.length > 1 && SUITE_IMAGES[suites[1]] ? url(SUITE_IMAGES[suites[1]]) : TERRAZA,
+    suiteImgSrc3: suites.length > 2 && SUITE_IMAGES[suites[2]] ? url(SUITE_IMAGES[suites[2]]) : FACHADA,
+  };
+}
+
 export interface TourItem {
   nombre: string;
   personas: number;
@@ -53,6 +88,18 @@ export interface BookingHtmlParams {
   forPrint?: boolean;     // true = add window.print() script
   tourItems?: TourItem[]; // tours incluidos (aparecen en PDF)
   compact?: boolean;      // elimina hero+imágenes → una sola página al imprimir
+  /**
+   * 'cotizacion' (WhatsApp/Camila): mismo diseño, pero dice «Tu cotización», el anticipo es
+   * «para apartar» (no «recibido») y trae las formas de pago. Sin esto = confirmación, como siempre.
+   */
+  modo?: 'confirmacion' | 'cotizacion';
+  pago?: {
+    ligaAnticipo?: { url: string; monto: number } | null;
+    ligaTotal?: { url: string; monto: number } | null;
+    banco?: { banco: string; titular: string; clabe: string; cuenta: string } | null;
+    apartadoHasta?: string | null;
+    metodo?: string | null; // confirmación: «tarjeta» / «transferencia»
+  };
 }
 
 // Escapa datos que provienen del huésped (nombre, notas, nombres de suite).
@@ -68,6 +115,9 @@ function esc(s: unknown): string {
 }
 
 export function buildBookingHtml(p: BookingHtmlParams): string {
+  const esCot = p.modo === 'cotizacion';
+  const pago = p.pago || {};
+  const mxn = (n: number) => `$${Math.round(Number(n) || 0).toLocaleString('es-MX')}`;
   const anticipo = p.anticipo || 0;
   const restante = p.restante ?? (p.total - anticipo);
   const cliente = esc(p.cliente);
@@ -156,7 +206,7 @@ body { background: #e8e4dc; font-family: 'Jost', sans-serif; font-weight: 300; c
 .arrive-card-num { font-family: 'Cormorant Garamond', serif; font-size: 28px; color: #c9a96e; line-height: 1; margin-bottom: 7px; }
 .arrive-card-title { font-size: 12px; font-weight: 500; color: #1e1e18; margin-bottom: 4px; }
 .arrive-card-copy { font-size: 12px; color: #7a7a62; line-height: 1.6; }
-.map-block { position: relative; height: 120px; background: linear-gradient(135deg, #d8e8d0 0%, #c8dcc0 100%); overflow: hidden; margin-bottom: 28px; }
+.map-block { display: block; position: relative; height: 120px; background: linear-gradient(135deg, #d8e8d0 0%, #c8dcc0 100%); overflow: hidden; margin-bottom: 28px; }
 .map-road-h { position: absolute; top: 50%; left: 0; right: 0; height: 6px; background: rgba(255,255,255,.5); transform: translateY(-50%); }
 .map-road-v { position: absolute; left: 32%; top: 0; bottom: 0; width: 5px; background: rgba(255,255,255,.4); }
 .map-pin-hotel { position: absolute; left: 32%; top: 50%; transform: translate(-50%, -50%); z-index: 2; }
@@ -198,7 +248,7 @@ body { background: #e8e4dc; font-family: 'Jost', sans-serif; font-weight: 300; c
 .footer-divider { width: 1px; height: 36px; background: linear-gradient(to bottom, transparent, #4a6a4c, transparent); margin: 0 auto 20px; }
 .footer-address { font-size: 11px; color: #4a6a4c; line-height: 2; }
 .footer-address a { color: #7aaa7c; text-decoration: none; }
-@media print { body { background: #fff; padding: 0; } .wrap { box-shadow: none; max-width: 100%; } .upsell { margin: 0; } .social-block { margin: 0; } @page { size: letter; margin: 0.5in; } }
+@media print { body { background: #fff; padding: 0; } .wrap { box-shadow: none; max-width: 100%; } .upsell { margin: 0; } .social-block { margin: 0; } @page { size: letter; margin: 0.5in; } .dates-block, .suite-row, .payment, .cancel-banner, .arrive-grid, .map-block, .upsell, .contact-grid, .amenities, .social-block, .footer { break-inside: avoid; page-break-inside: avoid; } }
 `;
 
   const tourItems = (p.tourItems ?? []).map(t => ({ ...t, nombre: esc(t.nombre) }));
@@ -230,7 +280,7 @@ body { background: #e8e4dc; font-family: 'Jost', sans-serif; font-weight: 300; c
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Confirmación ${p.confirmacion} · Paraíso Encantado</title>
+<title>${esCot ? 'Cotización' : 'Confirmación'} ${p.confirmacion} · Paraíso Encantado</title>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,300;1,400&family=Jost:wght@200;300;400;500&display=swap" rel="stylesheet">
 <style>${TEMPLATE_CSS}${COMPACT_CSS}${TOURS_CSS}</style>
 </head>
@@ -240,7 +290,7 @@ body { background: #e8e4dc; font-family: 'Jost', sans-serif; font-weight: 300; c
   ${p.compact ? `
   <div class="compact-hdr">
     <div class="compact-hdr-left">
-      <p>Confirmación de reserva</p>
+      <p>${esCot ? 'Cotización' : 'Confirmación de reserva'}</p>
       <p class="compact-hdr-title">Paraíso <em>Encantado</em></p>
     </div>
     <div class="compact-hdr-right">
@@ -256,20 +306,20 @@ body { background: #e8e4dc; font-family: 'Jost', sans-serif; font-weight: 300; c
       <div class="leaf" style="width:200px;height:85px;background:#6aae62;bottom:110px;left:35px;transform:rotate(15deg);opacity:.07"></div>
     </div>
     <div class="hero-content">
-      <p class="hero-eyebrow">Reserva confirmada</p>
+      <p class="hero-eyebrow">${esCot ? 'Tu cotización' : 'Reserva confirmada'}</p>
       <h1 class="hero-title">Paraíso<em>Encantado</em></h1>
       <p class="hero-loc">Xilitla · Huasteca Potosina · México</p>
-      <div class="hero-badge">Tu escapada te espera</div>
+      <div class="hero-badge">${esCot ? (pago.apartadoHasta ? `Apartada hasta las ${esc(pago.apartadoHasta)}` : 'Preparada para ti') : 'Tu escapada te espera'}</div>
     </div>
   </div>
   <div class="cn-strip">
     <div class="cn-left">
-      <p class="cn-lbl">Número de confirmación</p>
+      <p class="cn-lbl">${esCot ? 'Folio de cotización' : 'Número de confirmación'}</p>
       <p class="cn-val">${p.confirmacion}</p>
     </div>
     <div class="cn-right">
-      <p class="cn-present-lbl">Al llegar presenta</p>
-      <p class="cn-present-val">Este número en recepción<br>o muéstralo en tu celular</p>
+      <p class="cn-present-lbl">${esCot ? 'Al pagar' : 'Al llegar presenta'}</p>
+      <p class="cn-present-val">${esCot ? 'Úsalo como concepto<br>de tu pago' : 'Este número en recepción<br>o muéstralo en tu celular'}</p>
     </div>
   </div>
   <div class="suite-strip">
@@ -306,8 +356,9 @@ body { background: #e8e4dc; font-family: 'Jost', sans-serif; font-weight: 300; c
 
     <div class="greeting-block">
       <div class="gold-rule"></div>
-      <h2 class="greeting-name">Bienvenido/a, <em>${cliente}.</em></h2>
-      <p class="greeting-copy">Todo está listo. Tu reserva ha sido confirmada y el equipo de Paraíso Encantado ya prepara tu llegada. Pronto estarás despertando con el canto de las aves, rodeado de la selva surreal de Xilitla.</p>
+      ${esCot ? `<h2 class="greeting-name">Hola, <em>${cliente}.</em></h2>
+      <p class="greeting-copy">Preparamos esta cotización para tu estancia en Paraíso Encantado, a cinco minutos caminando del Jardín de Edward James. Con tu anticipo la suite queda a tu nombre.</p>` : `      <h2 class="greeting-name">Bienvenido/a, <em>${cliente}.</em></h2>
+      <p class="greeting-copy">Todo está listo. Tu reserva ha sido confirmada y el equipo de Paraíso Encantado ya prepara tu llegada. Pronto estarás despertando con el canto de las aves, rodeado de la selva surreal de Xilitla.</p>`}
     </div>
 
     <div class="dates-block">
@@ -325,13 +376,13 @@ body { background: #e8e4dc; font-family: 'Jost', sans-serif; font-weight: 300; c
         <p class="date-lbl">Check-out</p>
         <p class="date-num">${getDay(p.checkout)}</p>
         <p class="date-month">${getMonthYear(p.checkout)}</p>
-        <p class="date-time">Antes de las 12:00 PM</p>
+        <p class="date-time">Antes de las 11:45 AM</p>
       </div>
     </div>
 
     <div class="suites-list">
       <div class="section-hd">
-        <p class="section-hd-title">Suites reservadas · ${p.huespedes} persona${p.huespedes !== 1 ? 's' : ''}</p>
+        <p class="section-hd-title">${esCot ? 'Suites cotizadas' : 'Suites reservadas'} · ${p.huespedes} persona${p.huespedes !== 1 ? 's' : ''}</p>
         <div class="section-hd-line"></div>
       </div>
       ${suites.map(s => `<div class="suite-row"><div class="suite-dot"></div><p class="suite-name">${s}</p></div>`).join('')}
@@ -355,7 +406,7 @@ body { background: #e8e4dc; font-family: 'Jost', sans-serif; font-weight: 300; c
     </div>` : ''}
 
     <div class="payment">
-      <div class="payment-hd">Resumen de pago</div>
+      <div class="payment-hd">${esCot ? 'Tu cotización' : 'Resumen de pago'}</div>
       <div class="payment-body">
         ${toursTotal > 0 ? `
         <div class="prow">
@@ -375,8 +426,25 @@ body { background: #e8e4dc; font-family: 'Jost', sans-serif; font-weight: 300; c
           <span class="plabel">Total estadía (${suites.length} suite${suites.length !== 1 ? 's' : ''} · ${p.noches} noche${p.noches !== 1 ? 's' : ''})</span>
           <span class="pamount">$${p.total.toLocaleString('es-MX')} MXN</span>
         </div>`}
+        ${esCot ? `
         <div class="prow">
-          <span class="plabel"><span class="paid-tag">Anticipo recibido</span></span>
+          <span class="plabel"><strong>Anticipo para apartar</strong></span>
+          <span class="pamount"><strong>$${anticipo.toLocaleString('es-MX')} MXN</strong></span>
+        </div>
+        <div class="prow divider">
+          <span class="plabel">Saldo al llegar</span>
+          <span class="pamount">$${restante.toLocaleString('es-MX')} MXN</span>
+        </div>
+        <div class="balance-note">
+          ${pago.ligaAnticipo ? `<strong>Con tarjeta</strong> (se confirma al instante), ${restante > 0 ? 'anticipo' : 'pago'} ${mxn(pago.ligaAnticipo.monto)}:<br><a href="${esc(pago.ligaAnticipo.url)}" style="color:#3d6e40;word-break:break-all">${esc(pago.ligaAnticipo.url)}</a><br>` : ''}
+          ${pago.ligaTotal ? `<strong>Pagar el total</strong> ${mxn(pago.ligaTotal.monto)}:<br><a href="${esc(pago.ligaTotal.url)}" style="color:#3d6e40;word-break:break-all">${esc(pago.ligaTotal.url)}</a><br>` : ''}
+          ${pago.banco ? `<strong>Transferencia SPEI</strong> · ${esc(pago.banco.banco)} · ${esc(pago.banco.titular)} · CLABE ${esc(pago.banco.clabe)}<br>
+          <strong>Depósito en OXXO</strong> · ${esc(pago.banco.cuenta)}<br>
+          Concepto: <strong>${esc(p.confirmacion)}</strong> · manda tu comprobante por WhatsApp.` : ''}
+          ${pago.apartadoHasta ? `<br>Te apartamos la suite hasta las <strong>${esc(pago.apartadoHasta)}</strong>.` : ''}
+        </div>` : `
+        <div class="prow">
+          <span class="plabel"><span class="paid-tag">Anticipo recibido${pago.metodo ? ` · ${esc(pago.metodo)}` : ''}</span></span>
           <span class="pamount deduct">− $${anticipo.toLocaleString('es-MX')} MXN</span>
         </div>
         <div class="prow divider">
@@ -385,7 +453,7 @@ body { background: #e8e4dc; font-family: 'Jost', sans-serif; font-weight: 300; c
         </div>
         ${restante > 0
           ? `<div class="balance-note">Pagar $${restante.toLocaleString('es-MX')} MXN al llegar el ${fmtDateFull(p.checkin)}. Aceptamos efectivo y transferencia.<br>Fecha límite: <strong>${p.fechaLimiteStr}</strong>.</div>`
-          : `<div class="balance-note" style="background:#eef5ee;border-left-color:#3d6e40;color:#2d5a30;">Pago completo. No hay saldo pendiente al check-in.</div>`}
+          : `<div class="balance-note" style="background:#eef5ee;border-left-color:#3d6e40;color:#2d5a30;">Pago completo. No hay saldo pendiente al check-in.</div>`}`}
       </div>
     </div>
 

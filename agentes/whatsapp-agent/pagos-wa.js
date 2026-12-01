@@ -144,3 +144,21 @@ export async function guardarEnPanel(quote, { email = '', telefono = '', estado 
     return false;
   }
 }
+
+/**
+ * HTML del PDF con el diseño del PANEL (cotización o confirmación). null si la página no
+ * respondió: quien llama usa el PDF sencillo de documentos.js para no dejar al cliente sin PDF.
+ */
+export async function htmlDocumentoPanel(datos) {
+  try {
+    const res = await fetch(`${bookingApi()}/api/agent/documento`, {
+      method: 'POST', headers: headers(), body: JSON.stringify(datos), signal: AbortSignal.timeout(20000)
+    });
+    if (!res.ok) throw new Error(`documento ${res.status}`);
+    const html = await res.text();
+    return html.includes('<html') ? html : null;
+  } catch (err) {
+    console.warn(`⚠️ PDF con diseño del panel (${datos?.tipo} ${datos?.folio}):`, err.message);
+    return null;
+  }
+}

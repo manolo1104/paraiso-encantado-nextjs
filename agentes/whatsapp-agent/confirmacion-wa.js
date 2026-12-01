@@ -11,7 +11,7 @@
 import { getPending, getByFolio, confirmPayment, updateReservation, markPaymentProofReceived } from './reservations.js';
 import { formatMXN, formatDateLongEs, plural } from './format-mx.js';
 import { htmlConfirmacion, renderPdf } from './documentos.js';
-import { revisarPago, expirarLigas, enviarCorreo, linkIds } from './pagos-wa.js';
+import { revisarPago, expirarLigas, enviarCorreo, linkIds, htmlDocumentoPanel } from './pagos-wa.js';
 import { reservationAmounts } from './conversation-flow.js';
 
 const MAPA = 'https://maps.app.goo.gl/uZLvdvuZNQNZP9mF9';
@@ -88,7 +88,16 @@ export async function documentosConfirmacion(record, pago) {
   };
   let pdf = null;
   try {
-    pdf = await renderPdf(htmlConfirmacion(vista, pago));
+    // Mismo diseño que la confirmación del panel; si la página no responde, el PDF sencillo.
+    const htmlPanel = await htmlDocumentoPanel({
+      tipo: 'confirmacion', folio: record.folio, cliente: vista.guestName || '',
+      suites: vista.rooms.map(r => r.backendName || r.name),
+      checkin: record.checkin, checkout: record.checkout,
+      noches: Number(record.nights) || 0, huespedes: vista.guests,
+      total: vista.totalPrice, anticipo: pago.pagado,
+      pago: { metodo: pago.metodo }
+    });
+    pdf = await renderPdf(htmlPanel || htmlConfirmacion(vista, pago));
   } catch (err) {
     console.warn(`⚠️ PDF de confirmación ${record.folio}:`, err.message);
   }
