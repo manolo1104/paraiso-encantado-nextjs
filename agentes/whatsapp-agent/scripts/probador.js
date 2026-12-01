@@ -88,9 +88,9 @@ async function confirmarTransferencia() {
   const { deposit, saldo } = reservationAmounts(r);
   await apagarLigasDe(r.folio);
   const pago = { pagado: deposit, saldo, metodo: 'transferencia' };
-  const { adjunto, correo } = await documentosConfirmacion(r, pago);
+  const { adjuntos, correo } = await documentosConfirmacion(r, pago);
   const { textoConfirmacion } = await import('../confirmacion-wa.js');
-  push('camila', textoConfirmacion(r, pago), adjunto ? [adjunto] : []);
+  push('camila', textoConfirmacion(r, pago), adjuntos);
   push('sistema', `Simulación de /confirmar ${r.folio}: NO se escribió en la hoja. Ligas apagadas. Correo: ${correo ? 'enviado' : 'no (sin correo o falló)'}.`);
 }
 

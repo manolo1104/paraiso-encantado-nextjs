@@ -945,8 +945,9 @@ async function processConfirmarCommand(msg) {
     // ligas de tarjeta de ese folio se apagan (ya está pagado).
     await apagarLigasDe(reservation.folio).catch(() => {});
     try {
-      const { adjunto } = await documentosConfirmacion(reservation, { pagado: paidAmount, saldo: pendingAmount, metodo: 'transferencia' });
-      if (delivered && adjunto) await sendFilesTo(destination, [{ ...adjunto, caption: `Confirmación ${reservation.folio}` }]);
+      const { adjuntos } = await documentosConfirmacion(reservation, { pagado: paidAmount, saldo: pendingAmount, metodo: 'transferencia' });
+      // Confirmación en PDF + guía de bienvenida.
+      if (delivered && adjuntos.length) await sendFilesTo(destination, adjuntos);
     } catch (docErr) {
       console.warn(`⚠️ PDF/correo de confirmación ${reservation.folio}:`, String(docErr?.message || docErr).split('\n')[0]);
     }

@@ -15,6 +15,36 @@ import { revisarPago, expirarLigas, enviarCorreo, linkIds } from './pagos-wa.js'
 import { reservationAmounts } from './conversation-flow.js';
 
 const MAPA = 'https://maps.app.goo.gl/uZLvdvuZNQNZP9mF9';
+
+// ── Guía de bienvenida (PDF de 2 páginas: WiFi, horarios, mapa y tours) ──
+// La misma que adjuntan los correos del sitio (public/guia-bienvenida.pdf). El bot se
+// despliega solo con su carpeta, así que la baja de la página una vez y la guarda en
+// memoria; en local (probador) la lee del repo si la página no responde.
+const GUIA_URL = process.env.GUIA_BIENVENIDA_URL || 'https://www.paraisoencantado.com/guia-bienvenida.pdf';
+const GUIA_NOMBRE = 'Guia de Bienvenida - Paraiso Encantado.pdf';
+let guiaCache = null;
+
+export async function guiaBienvenida() {
+  if (guiaCache) return guiaCache;
+  let buf = null;
+  try {
+    const res = await fetch(GUIA_URL, { signal: AbortSignal.timeout(20000) });
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && /pdf/i.test(ct)) buf = Buffer.from(await res.arrayBuffer());
+  } catch { /* se intenta el archivo local */ }
+  if (!buf) {
+    try {
+      const { readFile } = await import('node:fs/promises');
+      buf = await readFile(new URL('../../public/guia-bienvenida.pdf', import.meta.url));
+    } catch { /* sin guía */ }
+  }
+  if (!buf || buf.length < 1000) {
+    console.warn('⚠️ No se pudo cargar la guía de bienvenida');
+    return null;
+  }
+  guiaCache = { filename: GUIA_NOMBRE, mimetype: 'application/pdf', data: buf.toString('base64'), caption: 'Tu guía de bienvenida 🌿 WiFi, horarios, mapa y tours' };
+  return guiaCache;
+}
 // Las ligas viven 23 h; se revisan un poco más por si el pago entró justo al final.
 const VENTANA_REVISION_MS = 26 * 60 * 60 * 1000;
 
@@ -38,7 +68,9 @@ export function textoConfirmacion(record, { pagado, saldo, metodo }) {
     '🏊 Alberca de 9:00 a 21:00 h · 🍽️ Restaurante El Papán Huasteco de 8:00 a 20:00 h (alimentos no incluidos)',
     `📍 Ubicación: ${MAPA}`,
     '',
-    record.guestEmail ? `Te mandé el PDF aquí y a *${record.guestEmail}*. ¡Te esperamos! ✨` : 'Te mando el PDF de tu confirmación aquí abajo. ¡Te esperamos! ✨'
+    record.guestEmail
+      ? `Aquí abajo te mando tu confirmación en PDF (también a *${record.guestEmail}*) y la *guía de bienvenida* con el WiFi, horarios y mapa. ¡Te esperamos! ✨`
+      : 'Aquí abajo te mando tu confirmación en PDF y la *guía de bienvenida* con el WiFi, horarios y mapa. ¡Te esperamos! ✨'
   ].join('\n');
 }
 
@@ -80,10 +112,10 @@ export async function documentosConfirmacion(record, pago) {
       pdfNombre: `Confirmacion-${record.folio}.pdf`
     });
   }
-  return {
-    adjunto: pdf ? { filename: `Confirmacion-${record.folio}.pdf`, mimetype: 'application/pdf', data: pdf.toString('base64') } : null,
-    correo
-  };
+  const adjunto = pdf ? { filename: `Confirmacion-${record.folio}.pdf`, mimetype: 'application/pdf', data: pdf.toString('base64'), caption: `Confirmación ${record.folio}` } : null;
+  // Por WhatsApp: la confirmación y DESPUÉS la guía de bienvenida (pedido de Manolo, 1 dic 2026).
+  const guia = await guiaBienvenida();
+  return { adjunto, adjuntos: [adjunto, guia].filter(Boolean), correo };
 }
 
 /**
@@ -130,10 +162,10 @@ async function aplicarResultado(rec, r, io) {
     });
     const record = getByFolio(rec.folio);
     const pago = { pagado, saldo, metodo: 'tarjeta' };
-    const { adjunto, correo } = await documentosConfirmacion(record, pago);
+    const { adjuntos, correo } = await documentosConfirmacion(record, pago);
     await io.enviarCliente(record.userId, {
       text: textoConfirmacion(record, pago),
-      attachments: adjunto ? [{ ...adjunto, caption: `Confirmación ${record.folio}` }] : []
+      attachments: adjuntos
     });
     await io.avisarEquipo(
       `💳✅ *Reserva pagada con tarjeta (liga de Stripe)*\n\n🧾 ${record.folio} · ${quien}\n` +
