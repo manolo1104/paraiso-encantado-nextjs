@@ -449,12 +449,28 @@ const BREAKFAST_AGENT_NUMBER = (process.env.BREAKFAST_AGENT_NUMBER || '524891255
 const tourNotifiedChats = new Set();
 const breakfastNotifiedChats = new Set();
 
-function isBlockedIncomingSender(msg) {
+function isBlockedIncomingSender(msg, telefono = '') {
   if (!msg || msg.fromMe) return false;
-  const senderDigits = extractDigitsFromJid(msg.from);
-  if (!senderDigits) return false;
-  const variants = normalizeMxCandidates(senderDigits);
+  const variants = [extractDigitsFromJid(msg.from), telefono].filter(Boolean).flatMap(normalizeMxCandidates);
   return variants.some(v => BLOCKED_INCOMING_NUMBERS.has(v));
+}
+
+// Teléfono real de quien escribe. Con @lid el JID NO trae el número (y contact.number
+// tampoco): se le pregunta a WhatsApp con getContactLidAndPhone. Se guarda por lid.
+const telefonoPorLid = new Map();
+async function telefonoRemitente(msg) {
+  const jid = String((String(msg?.from || '').endsWith('@g.us') ? msg?.author : msg?.from) || '');
+  if (!jid.endsWith('@lid')) return extractDigitsFromJid(jid);
+  if (telefonoPorLid.has(jid)) return telefonoPorLid.get(jid);
+  let tel = '';
+  try {
+    const [r] = await client.getContactLidAndPhone([jid]);
+    tel = extractDigitsFromJid(r?.pn || '');
+  } catch (e) {
+    console.warn(`⚠️ No se pudo leer el teléfono de ${jid}:`, String(e?.message || e).split('\n')[0]);
+  }
+  if (tel) telefonoPorLid.set(jid, tel);
+  return tel;
 }
 
 function sameMessage(a, b) {
@@ -501,7 +517,7 @@ async function hydratePreviousConversationIfNeeded(msg, chat) {
   }
 }
 
-function isAuthorizedHotelCommand(msg) {
+function isAuthorizedHotelCommand(msg, telefono = '') {
   // Permitir comandos escritos por la cuenta conectada (chat propio)
   if (msg.fromMe) return true;
 
@@ -510,9 +526,9 @@ function isAuthorizedHotelCommand(msg) {
 
   const isGroup = String(msg.from || '').includes('@g.us');
   const sender = extractDigitsFromJid(isGroup ? (msg.author || '') : msg.from);
-  if (!sender) return false;
+  if (!sender && !telefono) return false;
   const allowed = configuredNumbers.flatMap(normalizeMxCandidates);
-  return normalizeMxCandidates(sender).some(v => allowed.includes(v));
+  return [sender, telefono].filter(Boolean).flatMap(normalizeMxCandidates).some(v => allowed.includes(v));
 }
 
 function normalizeUserJid(userId = '') {
@@ -838,8 +854,10 @@ async function avisarComprobanteAConfirmadores(folio, media) {
   const numeros = getConfirmadoresPagos();
   if (!record || !numeros.length) return;
   for (const n of numeros) {
-    const to = `${n}@c.us`;
+    let to = `${n.length === 10 ? `52${n}` : n}@c.us`;
     try {
+      const wid = await client.getNumberId(to.replace('@c.us', '')).catch(() => null);
+      if (wid?._serialized) to = wid._serialized;
       markRecentBotOutgoing(to);
       if (media?.data) await sendMessageRobust(to, new MessageMedia(media.mimetype, media.data, media.filename || 'comprobante'));
       await sendMessageRobust(to, textoAvisoComprobante(record));
@@ -1198,21 +1216,24 @@ client.on('message', async (msg) => {
 
   lastIncomingAtByChat.set(msg.from, Date.now());
 
-  // Ignorar totalmente mensajes del número bloqueado
-  if (isBlockedIncomingSender(msg)) {
-    console.log(`🚫 Mensaje ignorado (número bloqueado): ${msg.from}`);
-    return;
-  }
+  const telRemitente = msg.fromMe ? '' : await telefonoRemitente(msg).catch(() => '');
 
-  // Comando interno del equipo (desde otro número autorizado, no fromMe)
-  if (!msg.fromMe && isAuthorizedHotelCommand(msg)) {
+  // Comando interno del equipo (desde otro número autorizado, no fromMe). VA ANTES del
+  // bloqueo: el número de Mario está en la lista de «no contestar» pero sí manda /recibido.
+  if (!msg.fromMe && isAuthorizedHotelCommand(msg, telRemitente)) {
     const handled = await processConfirmarCommand(msg);
     if (handled) return;
   }
 
+  // Ignorar totalmente mensajes del número bloqueado
+  if (isBlockedIncomingSender(msg, telRemitente)) {
+    console.log(`🚫 Mensaje ignorado (número bloqueado): ${msg.from}`);
+    return;
+  }
+
   // Mario (confirmador de pagos) no es cliente: Camila no le contesta lo que no sea comando.
   if (!msg.fromMe && !String(msg.from || '').includes('@g.us')) {
-    const remitente = normalizeMxCandidates(extractDigitsFromJid(msg.from));
+    const remitente = [extractDigitsFromJid(msg.from), telRemitente].filter(Boolean).flatMap(normalizeMxCandidates);
     if (getConfirmadoresPagos().some(n => normalizeMxCandidates(n).some(v => remitente.includes(v)))) return;
   }
 
@@ -1292,7 +1313,7 @@ client.on('message', async (msg) => {
   // visto en logs de producción —; esos dígitos darían un wa.me falso, así que se descartan.
   const contactDigits = digitsOnly(contact?.number || '');
   const realNumber = (String(msg.from).endsWith('@lid') && contactDigits === extractDigitsFromJid(msg.from))
-    ? ''
+    ? (telRemitente !== extractDigitsFromJid(msg.from) ? telRemitente : '')
     : contactDigits;
 
   // Si el bot acaba de retomar la conversación tras intervención humana, la nota de
