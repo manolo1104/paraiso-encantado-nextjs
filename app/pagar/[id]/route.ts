@@ -11,7 +11,8 @@ export const runtime = 'nodejs';
  */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const base = req.nextUrl.origin;
+  // Detrás del proxy de Railway nextUrl.origin es https://localhost:8080: en producción, el dominio.
+  const base = process.env.NODE_ENV === 'production' ? 'https://www.paraisoencantado.com' : req.nextUrl.origin;
   if (!/^cs_(live|test)_[A-Za-z0-9]{10,200}$/.test(id) || !process.env.STRIPE_SECRET_KEY) {
     return NextResponse.redirect(`${base}/pago-recibido?vencida=1`, 303);
   }
