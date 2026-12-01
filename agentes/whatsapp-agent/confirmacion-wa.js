@@ -66,16 +66,16 @@ export async function documentosConfirmacion(record, pago) {
       tipo: 'confirmacion',
       para: record.guestEmail,
       folio: record.folio,
-      nombre: String(vista.guestName || '').split(' ')[0],
-      lineas: [
-        { etiqueta: 'Suite(s)', valor: vista.rooms.map(r => r.name).join(', ') },
-        { etiqueta: 'Llegada', valor: formatDateLongEs(record.checkin, { withYear: true }) },
-        { etiqueta: 'Salida', valor: formatDateLongEs(record.checkout, { withYear: true }) },
-        { etiqueta: 'Personas', valor: String(vista.guests) },
-        { etiqueta: 'Total', valor: formatMXN(vista.totalPrice) },
-        { etiqueta: `Pagado (${pago.metodo})`, valor: formatMXN(pago.pagado) },
-        { etiqueta: 'Pendiente al llegar', valor: formatMXN(pago.saldo) }
-      ],
+      nombre: vista.guestName || '',
+      checkin: record.checkin,
+      checkout: record.checkout,
+      noches: Number(record.nights) || 0,
+      personas: vista.guests,
+      habitaciones: vista.rooms.map(r => ({ nombre: r.name, personas: Number(r.guests) || 1, importe: Number(r.price) || 0 })),
+      total: vista.totalPrice,
+      pagado: pago.pagado,
+      metodo: pago.metodo,
+      paymentIntentId: record.paymentIntentId || '',
       pdfBase64: pdf ? pdf.toString('base64') : undefined,
       pdfNombre: `Confirmacion-${record.folio}.pdf`
     });

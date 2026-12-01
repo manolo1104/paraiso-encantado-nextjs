@@ -26,8 +26,23 @@ export function buildQuoteEmailHtml(data: {
   nights: number;
   total: number;
   notas?: string;
+  /**
+   * Cotización de WhatsApp (Camila): anticipo, saldo y formas de pago. Sin esto el correo
+   * queda exactamente como el del panel (botón «Confirmar reserva» al motor web).
+   */
+  pago?: {
+    anticipo: number;
+    saldo: number;
+    etiquetaAnticipo?: string;
+    ligaAnticipo?: { url: string; monto: number } | null;
+    ligaTotal?: { url: string; monto: number } | null;
+    banco?: { banco: string; titular: string; clabe: string; cuenta: string } | null;
+    apartadoHasta?: string | null;
+  };
 }): string {
   const base = 'https://www.paraisoencantado.com';
+  const pago = data.pago;
+  const mxn = (n: number) => `$${Math.round(Number(n) || 0).toLocaleString('es-MX')}`;
 
   const formatDate = (dateStr: string) => {
     if (!dateStr) return '—';
@@ -83,7 +98,7 @@ export function buildQuoteEmailHtml(data: {
             Hola, <span style="font-style:italic;color:#7a6a52;">${data.customerName}</span>
           </p>
           <p style="margin:24px 0 32px 0;font-family:'Jost','Helvetica Neue',Arial;font-size:15px;font-weight:300;color:#4a3f30;line-height:1.85;">
-            Aquí está la cotización que solicitaste para tu estancia en Hotel Paraíso Encantado. Esta cotización es válida por <strong>48 horas</strong>.
+            Aquí está la cotización que solicitaste para tu estancia en Hotel Paraíso Encantado. ${pago ? (pago.apartadoHasta ? `Tu suite queda apartada hasta las <strong>${pago.apartadoHasta}</strong>.` : 'Te adjuntamos el PDF para que lo compartas con quien viaja contigo.') : 'Esta cotización es válida por <strong>48 horas</strong>.'}
           </p>
 
           <table role="presentation" width="48" cellspacing="0" cellpadding="0" border="0">
@@ -119,7 +134,7 @@ export function buildQuoteEmailHtml(data: {
               <td style="width:50%;border:1px solid #e4ddd3;border-top:none;border-left:none;padding:20px 22px;vertical-align:top;">
                 <p style="margin:0 0 10px 0;font-family:'Jost','Helvetica Neue',Arial;font-size:10px;letter-spacing:2.5px;text-transform:uppercase;color:#9a8a74;">Check-out</p>
                 <p style="margin:0;font-family:'Cormorant Garamond',Georgia,serif;font-size:17px;color:#2a2218;">${formatDate(data.checkout)}</p>
-                <p style="margin:4px 0 0;font-family:'Jost','Helvetica Neue',Arial;font-size:11px;color:#9a8a74;">Antes de las 12:00 PM</p>
+                <p style="margin:4px 0 0;font-family:'Jost','Helvetica Neue',Arial;font-size:11px;color:#9a8a74;">Antes de las 11:45 AM</p>
               </td>
             </tr>
           </table>
@@ -136,6 +151,19 @@ export function buildQuoteEmailHtml(data: {
                     </p>
                   </td>
                 </tr>
+                ${pago ? `
+                <tr><td colspan="2" style="padding-top:14px;border-top:1px solid rgba(201,185,154,0.25);">
+                  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                    <tr>
+                      <td><p style="margin:0;font-family:'Jost','Helvetica Neue',Arial;font-size:11px;color:#c9b99a;">${pago.etiquetaAnticipo || 'Anticipo para apartar'}</p></td>
+                      <td style="text-align:right;"><p style="margin:0;font-family:'Jost','Helvetica Neue',Arial;font-size:14px;font-weight:500;color:#e8dcc8;">${mxn(pago.anticipo)} MXN</p></td>
+                    </tr>
+                    <tr>
+                      <td><p style="margin:6px 0 0;font-family:'Jost','Helvetica Neue',Arial;font-size:11px;color:#a09080;">Saldo al llegar</p></td>
+                      <td style="text-align:right;"><p style="margin:6px 0 0;font-family:'Jost','Helvetica Neue',Arial;font-size:14px;color:#a09080;">${mxn(pago.saldo)} MXN</p></td>
+                    </tr>
+                  </table>
+                </td></tr>` : ''}
               </table>
             </td></tr>
           </table>
@@ -147,12 +175,39 @@ export function buildQuoteEmailHtml(data: {
             </td></tr>
           </table>` : ''}
 
+          ${pago ? `
+          ${pago.ligaAnticipo || pago.ligaTotal ? `
+          <p style="margin:0 0 16px 0;font-family:'Jost','Helvetica Neue',Arial;font-size:13px;color:#4a3f30;font-weight:300;text-align:center;">Paga con tarjeta y tu reserva se confirma al instante:</p>
+          ${pago.ligaAnticipo ? `
+          <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto 12px auto;">
+            <tr><td style="background-color:#2a2218;padding:16px 38px;text-align:center;">
+              <a href="${pago.ligaAnticipo.url}" style="font-family:'Jost','Helvetica Neue',Arial;font-size:11px;letter-spacing:3px;text-transform:uppercase;color:#faf8f5;text-decoration:none;display:block;">${pago.saldo > 0 ? 'Pagar anticipo' : 'Pagar'} ${mxn(pago.ligaAnticipo.monto)}</a>
+            </td></tr>
+          </table>` : ''}
+          ${pago.ligaTotal ? `
+          <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto;">
+            <tr><td style="border:1px solid #2a2218;padding:15px 37px;text-align:center;">
+              <a href="${pago.ligaTotal.url}" style="font-family:'Jost','Helvetica Neue',Arial;font-size:11px;letter-spacing:3px;text-transform:uppercase;color:#2a2218;text-decoration:none;display:block;">Pagar el total ${mxn(pago.ligaTotal.monto)}</a>
+            </td></tr>
+          </table>` : ''}` : ''}
+          ${pago.banco ? `
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:32px 0 0 0;border:1px solid #e4ddd3;background-color:#fdf9f4;">
+            <tr><td style="padding:20px 24px;">
+              <p style="margin:0 0 10px 0;font-family:'Jost','Helvetica Neue',Arial;font-size:10px;letter-spacing:2.5px;text-transform:uppercase;color:#9a8a74;">O por transferencia o depósito</p>
+              <p style="margin:0;font-family:'Jost','Helvetica Neue',Arial;font-size:13px;color:#4a3f30;line-height:1.8;">
+                Transferencia SPEI &middot; ${pago.banco.banco} &middot; Titular: ${pago.banco.titular}<br>
+                CLABE: <strong>${pago.banco.clabe}</strong><br>
+                Depósito en OXXO: <strong>${pago.banco.cuenta}</strong><br>
+                Concepto: <strong>${data.quoteId}</strong> &middot; mándanos tu comprobante por WhatsApp.
+              </p>
+            </td></tr>
+          </table>` : ''}` : `
           <p style="margin:0 0 12px 0;font-family:'Jost','Helvetica Neue',Arial;font-size:13px;color:#4a3f30;font-weight:300;">Esta cotización es válida por 48 horas. Para confirmar tu reserva:</p>
           <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto;">
             <tr><td style="background-color:#2a2218;padding:16px 38px;">
               <a href="${base}/reservar?checkin=${data.checkin}&checkout=${data.checkout}" style="font-family:'Jost','Helvetica Neue',Arial;font-size:11px;letter-spacing:3px;text-transform:uppercase;color:#faf8f5;text-decoration:none;display:block;">Confirmar Reserva</a>
             </td></tr>
-          </table>
+          </table>`}
         </td></tr>
 
         <!-- CONTACT -->
@@ -392,7 +447,7 @@ export function buildEmailHtml(data: {
               <td class="split-left" style="width:50%;border:1px solid #e4ddd3;border-left:none;background-color:#faf8f5;padding:22px 24px;vertical-align:top;">
                 <p style="margin:0 0 12px 0;font-family:'Jost','Helvetica Neue',Arial;font-size:10px;letter-spacing:2.5px;text-transform:uppercase;color:#9a8a74;">Salida</p>
                 <p style="margin:0 0 4px 0;font-family:'Cormorant Garamond',Georgia,serif;font-size:18px;color:#2a2218;">${formatDate(data.checkout)}</p>
-                <p style="margin:0;font-family:'Jost','Helvetica Neue',Arial;font-size:11px;color:#9a8a74;">Check-out antes de las 12:00 PM</p>
+                <p style="margin:0;font-family:'Jost','Helvetica Neue',Arial;font-size:11px;color:#9a8a74;">Check-out antes de las 11:45 AM</p>
               </td>
             </tr>
             <tr>
