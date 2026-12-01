@@ -11,7 +11,11 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const data = await req.json();
-    const id = await createQuote(data);
+    const { id: idPedido, estado, ...resto } = data || {};
+    const id = await createQuote(resto, {
+      id: typeof idPedido === 'string' ? idPedido : undefined,
+      estado: estado === 'ENVIADA' ? 'ENVIADA' : undefined,
+    });
     return NextResponse.json({ ok: true, id });
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 });

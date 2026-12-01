@@ -7,6 +7,7 @@ import { marcarCodigoUsado } from '@/lib/checkin';
 import { buildEmailHtml } from '@/lib/email';
 import { extrasDesdeStripe, joinNotas } from '@/lib/notas';
 import { avisarReservaWeb } from '@/lib/aviso-duenos';
+import { registrarPagoWhatsApp, ORIGEN_WHATSAPP } from '@/lib/pago-whatsapp';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -39,11 +40,27 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Firma inválida' }, { status: 400 });
   }
 
+  // Ligas de pago de WhatsApp (Checkout Sessions con metadata.origen = whatsapp): se
+  // registran con el folio WA-… del chat. Camila confirma al cliente en su revisión.
+  if (event.type === 'checkout.session.completed') {
+    const ses = event.data.object as Stripe.Checkout.Session;
+    if (ses.metadata?.origen !== ORIGEN_WHATSAPP) return NextResponse.json({ received: true, ignored: 'checkout_no_whatsapp' });
+    const r = await registrarPagoWhatsApp(ses);
+    console.log(`💳 Webhook liga WhatsApp ${ses.metadata?.folio}: ${r.estado}`);
+    // 500 en error → Stripe reintenta (todo es idempotente por pago y por folio).
+    return NextResponse.json({ received: true, estado: r.estado }, { status: r.estado === 'error' ? 500 : 200 });
+  }
+
   if (event.type !== 'payment_intent.succeeded') {
     return NextResponse.json({ received: true, ignored: event.type });
   }
 
   const pi = event.data.object as Stripe.PaymentIntent;
+  // El PaymentIntent de una liga de WhatsApp NO es una reserva del motor web: sin esto se
+  // guardaría una segunda reserva PE… sin habitaciones.
+  if (pi.metadata?.origen === ORIGEN_WHATSAPP) {
+    return NextResponse.json({ received: true, ignored: 'whatsapp_por_checkout_session' });
+  }
 
   try {
     // Idempotencia: si ya está registrada (p.ej. send-confirmation ya corrió), salir.

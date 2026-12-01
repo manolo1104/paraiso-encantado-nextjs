@@ -44,7 +44,7 @@ test('resumen normal: folio, montos, confirmación, CLABE y hora de apartado en 
   assert.match(text, /Folio WA-TEST123/);
   assert.match(text, /A nombre de: \*Ana López\*/);
   assert.match(text, /viernes 9 de octubre\* \(check-in 3:00 p\.m\.\)/);
-  assert.match(text, /domingo 11 de octubre\* \(check-out 12:00 p\.m\.\)/);
+  assert.match(text, /domingo 11 de octubre\* \(check-out 11:45 a\.m\.\)/);
   assert.match(text, /2 noches · 👥 5 personas/);
   assert.match(text, /Helechos I Familiar \(5 personas\) — \$2,700 × 2 noches = \$5,400/);
   assert.match(text, /💰 \*Total: \$5,400 MXN\*/);

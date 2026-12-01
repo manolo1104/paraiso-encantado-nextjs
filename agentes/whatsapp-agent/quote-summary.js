@@ -12,9 +12,10 @@ import {
 } from './format-mx.js';
 import { GROUP_DISCOUNT_RATE } from './pricing.js';
 
-// Horarios del hotel (hotel-knowledge.js: "Check-in: 3:00 PM | Check-out: 12:00 PM")
+// Horarios del hotel (hotel-knowledge.js). La salida es a las 11:45 (lo que dice el equipo;
+// estructura de oro, 1 dic 2026: antes Camila decía 12:00).
 export const CHECKIN_TIME_TEXT = '3:00 p.m.';
-export const CHECKOUT_TIME_TEXT = '12:00 p.m.';
+export const CHECKOUT_TIME_TEXT = '11:45 a.m.';
 
 /**
  * Forma de la cotización que reciben estas funciones (la guarda reservations.js):
@@ -244,21 +245,37 @@ export function buildQuoteSummary(quote, { bankInfo, now = new Date() } = {}) {
     return lines.join('\n');
   }
 
-  lines.push('✅ Tu reserva queda *confirmada* cuando nos envíes tu comprobante de pago y nuestro equipo lo verifique.');
+  const links = q.paymentLinks || null;
+  if (!links?.anticipo?.url) {
+    lines.push('✅ Tu reserva queda *confirmada* cuando nos envíes tu comprobante de pago y nuestro equipo lo verifique.');
+  }
   const hold = holdTimeParts(q.holdExpiresAt);
   if (hold) {
     const when = hold.ymd === mxTodayYmd(now) ? 'de hoy' : `del ${formatDateLongEs(hold.ymd)}`;
     lines.push(`⏳ Te apartamos ${what} hasta ${hold.article} *${hold.time}* ${when}.`);
   }
 
+  if (links?.anticipo?.url) {
+    // Camila v2: con tarjeta la reserva se confirma sola en cuanto pasa el pago.
+    lines.push('');
+    lines.push('*💳 Paga con tarjeta (liga segura) — se confirma al instante:*');
+    const soloUno = !links.total?.url;
+    lines.push(`${soloUno || saldo <= 0 ? 'Pago' : 'Anticipo'} ${formatMXN(links.anticipo.monto)}: ${links.anticipo.url}`);
+    if (links.total?.url) lines.push(`Total ${formatMXN(links.total.monto)}: ${links.total.url}`);
+  }
+
   const payment = paymentBlock(bankInfo, q.folio);
   if (payment.length) {
     lines.push('');
+    if (links?.anticipo?.url) payment[0] = '*O por transferencia / depósito:*';
     lines.push(...payment);
   }
 
   lines.push('');
-  lines.push('📲 Cuando pagues, mándame aquí la *foto o el PDF de tu comprobante*.');
+  lines.push(links?.anticipo?.url
+    ? '📲 Si pagas por transferencia o en OXXO, mándame aquí la *foto o el PDF de tu comprobante*.'
+    : '📲 Cuando pagues, mándame aquí la *foto o el PDF de tu comprobante*.');
+  if (q.emailSent && q.guestEmail) lines.push(`📧 También te la mandé a *${q.guestEmail}* con el PDF.`);
   return lines.join('\n');
 }
 

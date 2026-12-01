@@ -220,9 +220,10 @@ function asText(v: unknown): string {
   return /^[=+\-@]/.test(s) ? `'${s}` : s;
 }
 
-export async function addBookingToSheet(bookingData: any) {
+/** Devuelve true si la fila se guardó (los llamadores viejos ignoran el valor). */
+export async function addBookingToSheet(bookingData: any): Promise<boolean> {
   const client = await getSheetsClient();
-  if (!client || !process.env.GOOGLE_SHEET_ID) return;
+  if (!client || !process.env.GOOGLE_SHEET_ID) return false;
   const sid = process.env.GOOGLE_SHEET_ID;
   try {
     const { confirmation_number, customer_name, customer_phone, email, total,
@@ -259,9 +260,32 @@ export async function addBookingToSheet(bookingData: any) {
     );
     console.log('✅ Reserva guardada en Google Sheets');
     marcarDisponibilidadCambiada();
+    return true;
   } catch (e: any) {
     console.error('❌ addBookingToSheet error:', e.message);
+    return false;
   }
+}
+
+/**
+ * Reserva ya guardada con ese folio (columna B), con su payment_intent (M).
+ * Lanza si no se pudo leer: quien cobra no debe tomar «no se pudo leer» por «no existe».
+ */
+export async function findBookingByFolio(folio: string): Promise<{ folio: string; paymentIntentId: string } | null> {
+  if (!folio) return null;
+  const client = await getSheetsClient();
+  if (!client || !process.env.GOOGLE_SHEET_ID) throw new Error('Sheets no configurado');
+  const sid = process.env.GOOGLE_SHEET_ID;
+  const res = await sheetsCall(() =>
+    client.spreadsheets.values.get({ spreadsheetId: sid, range: `${SHEET_NAME}!A:M` })
+  );
+  const data = res.data.values || [];
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i]?.[1] ?? '').trim() === folio) {
+      return { folio, paymentIntentId: String(data[i]?.[12] ?? '').trim() };
+    }
+  }
+  return null;
 }
 
 /**

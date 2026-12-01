@@ -63,6 +63,7 @@ function mergeMeta(target, incoming = {}) {
 function isValidItem(item) {
   if (!item || typeof item !== 'object') return false;
   if (item.type === 'text') return typeof item.text === 'string' && item.text.trim() !== '';
+  if (item.type === 'image') return typeof item.data === 'string' && item.data.length > 0;
   return item.type === 'proof' || item.type === 'unsupported_media';
 }
 
@@ -123,6 +124,8 @@ export function createMessageBuffer({
       items,
       texts: items.filter(i => i.type === 'text').map(i => i.text.trim()),
       proofs: items.filter(i => i.type === 'proof'),
+      // Camila v2: fotos que el modelo SÍ ve (suite de un anuncio, captura de TikTok…). Máx. 3.
+      images: items.filter(i => i.type === 'image').slice(-3).map(i => ({ mimetype: i.mimetype, data: i.data })),
       unsupported: items.filter(i => i.type === 'unsupported_media').length,
       meta: { ...buf.meta },
       firstAt: buf.firstAt,

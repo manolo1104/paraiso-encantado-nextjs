@@ -144,6 +144,7 @@ before(async () => {
   process.env.BOOKING_API_URL = `http://127.0.0.1:${port}`;
   process.env.AGENT_API_TOKEN = 'test-token';
   process.env.ANTHROPIC_API_KEY = 'sk-test-falsa';
+  process.env.PDF_DOCUMENTOS = '0';
 
   // Los avisos de "no hay credenciales de Google" ensucian la salida de las pruebas.
   for (const k of ['log', 'warn']) { silenced[k] = console[k]; console[k] = () => {}; }
@@ -616,7 +617,7 @@ test('HOTEL_SYSTEM_PROMPT sin precios ni flujos viejos y determinístico', () =>
 
 // ── handleMessage de punta a punta (Anthropic falso) ────────
 
-const CONTRACT_KEYS = ['text', 'requiresHumanIntervention', 'requiresTourNotification', 'quoteCreated', 'quoteFolio', 'quoteBlockConfirmed', 'quote', 'supersededFolio', 'supersededCheckin', 'supersededCheckout'].sort();
+const CONTRACT_KEYS = ['attachments', 'text', 'requiresHumanIntervention', 'requiresTourNotification', 'quoteCreated', 'quoteFolio', 'quoteBlockConfirmed', 'quote', 'supersededFolio', 'supersededCheckin', 'supersededCheckout'].sort();
 
 test('handleMessage con cotización: resumen + línea del modelo (sin montos), contrato y nada interno al modelo', async () => {
   const fake = fakeAnthropic([

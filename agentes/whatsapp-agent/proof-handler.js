@@ -47,6 +47,11 @@ export function classifyIncomingMedia({ mimetype, caption, hasPendingQuote = fal
   // Constancia fiscal / factura: es un trámite, no un pago. Pero si el texto también
   // habla del pago («te envío el comprobante, ¿me pueden facturar?») es un comprobante.
   if (cap && FISCAL_RE.test(cap) && !PAYMENT_RE.test(cap)) return 'text';
+  // Camila v2: una FOTO sin cotización vigente y sin hablar de pago casi nunca es un
+  // comprobante (suite de un anuncio, captura de TikTok): la ve el modelo. Un PDF sigue
+  // siendo comprobante.
+  // (Una imagen mandada como DOCUMENTO —body = nombre de archivo— sigue siendo comprobante.)
+  if (kind === 'image' && !hasPendingQuote && !PAYMENT_RE.test(cap) && !BARE_FILENAME_RE.test(rawCap)) return 'vision';
   if (hasPendingQuote || !cap || PAYMENT_RE.test(cap)) return 'proof';
   return cap ? 'text' : 'unsupported';
 }

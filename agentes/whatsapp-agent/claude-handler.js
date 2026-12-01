@@ -24,6 +24,9 @@ import {
 } from './quote-flow.js';
 import { formatMXN, formatDateLongEs, formatTimeMx, mxTodayYmd, nightsBetween } from './format-mx.js';
 import { digitsOnly, extractDigitsFromJid, normalizeMxCandidates } from './phone.js';
+import { crearLigasPago, guardarEnPanel, enviarCorreo, agregarListaEspera } from './pagos-wa.js';
+import { htmlCotizacion, renderPdf } from './documentos.js';
+import { apagarLigasDe } from './confirmacion-wa.js';
 
 // Compatibilidad: buildSplitSegments vivía aquí; ahora está en availability.js.
 export { buildSplitSegments } from './availability.js';
@@ -419,12 +422,12 @@ function getDeterministicResponse(userText = '', session = {}, { stage = null } 
   // Solo responder con el horario si el cliente PREGUNTA por el check-in, no si está DANDO fechas
   const mentionsMonthInCheckin = /(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|\d{1,2}\/\d{1,2}|\d{4}-\d{2}-\d{2})/i.test(userText);
   if (!mentionsMonthInCheckin && (text.includes('checkin') || text.includes('check in') || text.includes('hora de llegada') || text.includes('a que hora entro') || text.includes('a que hora es la entrada'))) {
-    return 'Check-in: *3:00 PM* · Check-out: *12:00 PM* 📅\nLlegada anticipada sujeta a disponibilidad. ¿Tienes fechas en mente?';
+    return 'Entrada desde las *3:00 PM* · salida hasta las *11:45 AM* 📅\nSi llegas antes, guardamos tus maletas en recepción y puedes usar la alberca. ¿Para qué fechas y cuántos serían?';
   }
 
   // Cubre "desayuno incluido", "¿está incluido el desayuno?", "¿incluye desayuno?"
   if (text.includes('desayuno') && text.includes('inclu') && !text.includes('tour') && !text.includes('paquete') && !mentionsTours(text)) {
-    return 'El desayuno *no está incluido* en la tarifa de hospedaje. 🍳 Lo puedes tomar en nuestro restaurante *El Papán Huasteco* (8:00 AM – 8:00 PM) — aprox. $100–$200 MXN por persona. ¿Te ayudo con tu reserva?';
+    return 'El desayuno *no está incluido* en la tarifa. 🍳 En nuestro restaurante *El Papán Huasteco* (8:00 AM – 8:00 PM) el *desayuno americano es de $250 por persona*, con café de olla refill y pan casero. ¿Para qué fechas y cuántos serían?';
   }
 
   const politicaOtraCosa = text.includes('nino') || text.includes('mascota') || text.includes('perro') || text.includes('fumar');
@@ -847,7 +850,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         guest_name:  { type: 'string', description: 'Nombre completo del huésped principal (pídeselo al cliente; no inventes uno)' },
-        guest_email: { type: 'string', description: 'Correo del huésped (OPCIONAL — NO lo pidas; omítelo si el cliente no lo da espontáneamente)' },
+        guest_email: { type: 'string', description: 'Correo del huésped. Pídelo JUNTO con el nombre en una sola pregunta («¿A nombre de quién la reservo y a qué correo te mando la cotización?»). Sirve para mandarle el PDF, la liga de pago y la confirmación. Si no lo quiere dar, omítelo y cotiza igual.' },
         how_found:   { type: 'string', description: 'OPCIONAL. ¿Cómo nos encontró? (Google, Página web, Recomendación, Redes). No interrumpas para preguntarlo.' },
         checkin:     { type: 'string', description: 'YYYY-MM-DD — las fechas que el cliente pidió en ESTA conversación (si las cambió, las nuevas)' },
         checkout:    { type: 'string', description: 'YYYY-MM-DD' },
@@ -869,6 +872,23 @@ const TOOLS = [
         replaces_previous: { type: 'boolean', description: 'Default true: esta cotización REEMPLAZA la cotización pendiente anterior del cliente (cambio de fechas, personas o habitaciones). Pon false SOLO si el cliente quiere una reserva ADICIONAL aparte y conservar la anterior.' }
       },
       required: ['guest_name', 'rooms', 'checkin', 'checkout']
+    }
+  },
+  {
+    name: 'add_to_waitlist',
+    description: 'Anota al cliente en la LISTA DE ESPERA del hotel cuando no hay lugar en sus fechas y quiere que le avisen si se libera. Úsala solo después de ofrecer fechas cercanas u otra suite y que el cliente diga que prefiere esperar sus fechas. El equipo ve la lista y le escribe si se libera.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        name:     { type: 'string', description: 'Nombre del cliente (si lo dio)' },
+        email:    { type: 'string', description: 'Correo (si lo dio)' },
+        checkin:  { type: 'string', description: 'YYYY-MM-DD' },
+        checkout: { type: 'string', description: 'YYYY-MM-DD' },
+        guests:   { type: 'number', description: 'Personas que cuentan' },
+        suite:    { type: 'string', description: 'Suite que quería, si pidió una (opcional)' },
+        notes:    { type: 'string', description: 'Algo útil para el equipo (flexibilidad de fechas, ocasión especial)' }
+      },
+      required: ['checkin', 'checkout', 'guests']
     }
   }
 ];
@@ -1278,6 +1298,20 @@ async function executeTool(toolName, toolInput, userId, userName, opts = {}) {
       };
     }
 
+    if (toolName === 'add_to_waitlist') {
+      const { name, email, checkin, checkout, guests, suite, notes } = toolInput || {};
+      if (!isYmdStr(checkin) || !isYmdStr(checkout) || checkout <= checkin) {
+        return { ok: false, message: 'Faltan las fechas (YYYY-MM-DD). Confírmalas con el cliente.' };
+      }
+      const ok = await agregarListaEspera({
+        nombre: name || userName || '', correo: email || '', whatsapp: waDigitsFor(userId, contactNumber),
+        checkin, checkout, personas: Number(guests) || '', suite: suite || '', notas: notes || ''
+      });
+      return ok
+        ? { ok: true, message: 'Quedó anotado en la lista de espera. Dile que si se libera algo en sus fechas el equipo le escribe por aquí, y ofrécele mientras tanto revisar otra fecha cercana.' }
+        : { ok: false, message: 'No se pudo guardar en la lista de espera (falla técnica). Dile que el equipo le avisa si se libera y pasa el caso al equipo.' , requires_human: true };
+    }
+
     if (toolName === 'create_reservation_quote') {
       return await createReservationQuote(toolInput || {}, { userId, userName, contactNumber });
     }
@@ -1327,6 +1361,10 @@ async function createReservationQuote(toolInput, { userId, userName, contactNumb
     checkout: rawCheckout,
     replaces_previous
   } = toolInput;
+
+  // Correo: solo si parece correo (el modelo a veces manda «no tiene» o el nombre).
+  const rawEmail = String(guest_email || '').trim().toLowerCase();
+  const guestEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(rawEmail) && rawEmail.length <= 120 ? rawEmail : null;
 
   // 1) Nombre completo (mínimo 3 letras). Sin nombre no hay folio.
   const guestName = String(guest_name || '').trim().replace(/\s+/g, ' ');
@@ -1504,7 +1542,7 @@ async function createReservationQuote(toolInput, { userId, userName, contactNumb
   const quote = createQuote({
     userId, userName,
     guestName,
-    guestEmail: guest_email || undefined,
+    guestEmail: guestEmail || undefined,
     howFound: how_found || 'WhatsApp',
     rooms: resolvedRooms,
     tours: [],
@@ -1557,7 +1595,7 @@ async function createReservationQuote(toolInput, { userId, userName, contactNumb
     checkin, checkout,
     guests: peak.guests,
     guestName,
-    ...(guest_email ? { guestEmail: guest_email } : {}),
+    ...(guestEmail ? { guestEmail } : {}),
     lastFolio: folio
   });
 
@@ -1568,57 +1606,10 @@ async function createReservationQuote(toolInput, { userId, userName, contactNumb
     if (replaced) {
       supersededFolio = prev.folio;
       if (!prevHoldReleased) await releaseWaHold(prev.folio);
+      await apagarLigasDe(prev.folio); // sus ligas de pago ya no deben cobrar
       console.log(`🔁 ${prev.folio} REEMPLAZADA por ${folio}`);
     } else {
       console.warn(`⚠️ No se pudo marcar ${prev.folio} como REEMPLAZADA (cambió de estado).`);
-    }
-  }
-
-  // ── Integración con ecosistema admin ─────────────────
-  // 1) Guardar cotización en Google Sheets (pestaña Cotizaciones)
-  let adminCotizacionId = null;
-  if (guest_email) {
-    try {
-      const suiteNames = resolvedRooms.map(r => r.name).join(', ');
-      const cotRes = await fetch(`${BOOKING_API}/api/admin/cotizaciones`, {
-        method: 'POST',
-        headers: adminHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          cliente: guestName,
-          telefono: '',
-          email: guest_email,
-          suite: suiteNames,
-          checkin,
-          checkout,
-          noches: nights,
-          precioTotal: amounts.total,
-          notas: `Cotización generada por WhatsApp · Folio WA: ${folio} · Anticipo $${amounts.deposit.toLocaleString('es-MX')} · Saldo al llegar $${amounts.saldo.toLocaleString('es-MX')}${amounts.discount > 0 ? ` · Descuento de grupo $${amounts.discount.toLocaleString('es-MX')}` : ''}`,
-        }),
-        signal: AbortSignal.timeout(15000)
-      });
-      if (cotRes.ok) {
-        const cotData = await cotRes.json();
-        adminCotizacionId = cotData.id;
-        console.log(`📋 Cotización guardada en admin: ${adminCotizacionId}`);
-
-        // 2) Enviar email de cotización
-        const emailRes = await fetch(`${BOOKING_API}/api/admin/cotizaciones/${adminCotizacionId}/send-email`, {
-          method: 'POST',
-          headers: adminHeaders({ 'Content-Type': 'application/json' }),
-          signal: AbortSignal.timeout(15000)
-        });
-        if (emailRes.ok) {
-          console.log(`📧 Email de cotización enviado a ${guest_email}`);
-        } else {
-          const emailErr = await emailRes.json().catch(() => ({}));
-          console.warn(`⚠️ No se pudo enviar email de cotización:`, emailErr.error || emailRes.status);
-        }
-      } else {
-        const errData = await cotRes.json().catch(() => ({}));
-        console.warn(`⚠️ No se pudo guardar cotización en admin:`, errData.error || cotRes.status);
-      }
-    } catch (ecoErr) {
-      console.warn(`⚠️ Error integrando con ecosistema admin:`, ecoErr.message);
     }
   }
 
@@ -1631,7 +1622,7 @@ async function createReservationQuote(toolInput, { userId, userName, contactNumb
     nights,
     guests: peak.guests,
     rooms: resolvedRooms.map(r => ({
-      name: r.name, guests: r.guests, checkin: r.checkin, checkout: r.checkout,
+      name: r.name, backendName: r.backendName, guests: r.guests, checkin: r.checkin, checkout: r.checkout,
       nights: r.nights, pricePerNight: r.pricePerNight, price: r.price
     })),
     subtotal: amounts.subtotal,
@@ -1643,10 +1634,57 @@ async function createReservationQuote(toolInput, { userId, userName, contactNumb
     holdExpiresAt,
     blockConfirmed,
     howFound: how_found || 'WhatsApp',
-    guestEmail: guest_email || null,
+    guestEmail: guestEmail || null,
     supersedes: supersededFolio
   };
-  const resumen = buildQuoteSummary(quoteView, { bankInfo: getBankInfo() });
+
+  // 11) Camila v2: ligas de Stripe (solo con apartado confirmado: sin apartado no se cobra),
+  //     cotización en el panel con el folio WA-… (haya correo o no), PDF y correo.
+  if (blockConfirmed) {
+    const ligas = await crearLigasPago(quoteView, { email: guestEmail || '', telefono: waNumber || '' });
+    if (ligas) {
+      quoteView.paymentLinks = ligas;
+      updateReservation(folio, { paymentLinks: ligas });
+    }
+  }
+  await guardarEnPanel(quoteView, { email: guestEmail || '', telefono: waNumber || '', estado: guestEmail ? 'ENVIADA' : undefined });
+
+  const bankInfo = getBankInfo();
+  let documento = null;
+  try {
+    const pdf = await renderPdf(htmlCotizacion(quoteView, { ligas: quoteView.paymentLinks || null, banco: bankInfo }));
+    documento = { filename: `Cotizacion-${folio}.pdf`, mimetype: 'application/pdf', data: pdf.toString('base64'), caption: `Cotización ${folio}` };
+  } catch (err) {
+    console.warn(`⚠️ PDF de cotización ${folio}:`, err.message);
+  }
+  let correoEnviado = false;
+  if (guestEmail && blockConfirmed) {
+    correoEnviado = await enviarCorreo({
+      tipo: 'cotizacion',
+      para: guestEmail,
+      folio,
+      nombre: guestName.split(' ')[0],
+      lineas: [
+        { etiqueta: 'Suite(s)', valor: resolvedRooms.map(r => r.name).join(', ') },
+        { etiqueta: 'Llegada', valor: formatDateLongEs(checkin, { withYear: true }) },
+        { etiqueta: 'Salida', valor: formatDateLongEs(checkout, { withYear: true }) },
+        { etiqueta: 'Personas', valor: String(peak.guests) },
+        { etiqueta: 'Total de la estancia', valor: formatMXN(amounts.total) },
+        { etiqueta: amounts.depositRule === 'una_noche' ? 'Pago para reservar' : 'Anticipo', valor: formatMXN(amounts.deposit) },
+        { etiqueta: 'Saldo al llegar', valor: formatMXN(amounts.saldo) }
+      ],
+      ligaAnticipo: quoteView.paymentLinks?.anticipo ? { url: quoteView.paymentLinks.anticipo.url, monto: formatMXN(quoteView.paymentLinks.anticipo.monto) } : null,
+      ligaTotal: quoteView.paymentLinks?.total ? { url: quoteView.paymentLinks.total.url, monto: formatMXN(quoteView.paymentLinks.total.monto) } : null,
+      banco: bankInfo,
+      apartadoHasta: holdExpiresAt ? `${formatTimeMx(new Date(holdExpiresAt))} del ${formatDateLongEs(mxTodayYmd(new Date(holdExpiresAt)))}` : null,
+      pdfBase64: documento?.data,
+      pdfNombre: documento?.filename
+    });
+    if (correoEnviado) updateReservation(folio, { quoteEmailSentAt: new Date().toISOString() });
+  }
+  quoteView.emailSent = correoEnviado;
+
+  const resumen = buildQuoteSummary(quoteView, { bankInfo });
 
   let holdText = null;
   if (blockConfirmed && holdExpiresAt) {
@@ -1666,14 +1704,17 @@ async function createReservationQuote(toolInput, { userId, userName, contactNumb
     hold_expires_at: holdText,
     block_confirmed: blockConfirmed,
     superseded_folio: supersededFolio,
-    instruccion: 'El sistema ya le envía al cliente el resumen completo de la cotización (habitaciones, total, anticipo, saldo, datos de pago y hora del apartado). Tú responde SOLO 1–2 líneas cálidas, sin repetir montos, folio, CLABE ni fechas.',
+    instruccion: 'El sistema ya le envía al cliente el resumen completo (habitaciones, total, anticipo, saldo, liga de pago con tarjeta, datos de transferencia y hora del apartado), el PDF y, si dio correo, el correo. Tú responde SOLO 1–2 líneas cálidas, sin repetir montos, folio, CLABE, ligas ni fechas, y termina con: «¿Te paso a pagar con la liga, o prefieres transferencia?»',
     ...(blockConfirmed ? {} : {
       block_warning: 'No se pudo apartar la(s) habitación(es) en el sistema. NO digas que quedó apartada ni pidas el pago: el resumen ya le pide esperar a que el equipo confirme la disponibilidad.'
     }),
     // Solo para handleMessage (se quita antes de mandarlo al modelo).
+    correo_enviado: correoEnviado,
+    liga_de_pago: Boolean(quoteView.paymentLinks),
     _turn: {
       quoteView,
       resumen,
+      documento,
       supersededFolio,
       supersededCheckin: supersededFolio ? prev.checkin || null : null,
       supersededCheckout: supersededFolio ? prev.checkout || null : null
@@ -1740,7 +1781,9 @@ export async function handleMessage(userId, userText, userName = '', opts = {}) 
   // un asistente virtual. Si el bot ya respondió antes (hay 'assistant' en el
   // historial), no se repite.
   const botHasReplied = history.some(m => m.role === 'assistant');
-  const VIRTUAL_ASSISTANT_DISCLOSURE = '🤖 _Soy *Camila*, la asistente virtual del Hotel Paraíso Encantado. Con gusto te ayudo; si en cualquier momento prefieres hablar con una persona del equipo, solo dímelo._';
+  // Estructura de oro: el aviso «si prefieres hablar con una persona…» en el saludo provocó 13 de
+  // 50 escalaciones. Queda solo la transparencia de que es asistente virtual, en una línea.
+  const VIRTUAL_ASSISTANT_DISCLOSURE = '🤖 _Soy *Camila*, la asistente virtual del Hotel Paraíso Encantado._';
   const withDisclosure = (text) =>
     (botHasReplied || !text) ? text : `${VIRTUAL_ASSISTANT_DISCLOSURE}\n\n${text}`;
 
@@ -1755,7 +1798,9 @@ export async function handleMessage(userId, userText, userName = '', opts = {}) 
     quote: turnQuote?.quoteView || null,
     supersededFolio: turnQuote?.supersededFolio || null,
     supersededCheckin: turnQuote?.supersededCheckin || null,
-    supersededCheckout: turnQuote?.supersededCheckout || null
+    supersededCheckout: turnQuote?.supersededCheckout || null,
+    // Camila v2: archivos que index.js manda DESPUÉS del texto (PDF de la cotización).
+    attachments: turnQuote?.documento ? [turnQuote.documento] : []
   });
 
   const incomingText = typeof userText === 'string' ? userText.trim() : String(userText || '').trim();
@@ -1767,7 +1812,9 @@ export async function handleMessage(userId, userText, userName = '', opts = {}) 
   // fechas) salta los atajos fijos y la confirmación de fechas: lo resuelve el modelo con
   // check_availability. La petición de hablar con una persona se respeta siempre.
   const { stage } = deriveConversationStage(userId, { contactNumber });
-  const bypassShortcuts = shouldBypassShortcuts(incomingText, { stage, extractDates: extractDatesForBypass });
+  // Con foto, la contesta el modelo (los atajos fijos —«fotos» → galería— no la verían).
+  const hasImages = Array.isArray(opts?.images) && opts.images.length > 0;
+  const bypassShortcuts = hasImages || shouldBypassShortcuts(incomingText, { stage, extractDates: extractDatesForBypass });
 
   if (!bypassShortcuts) {
     const parsedDates = parseDateIntent(incomingText, history);
@@ -1778,6 +1825,17 @@ export async function handleMessage(userId, userText, userName = '', opts = {}) 
       while (history.length > MAX_HISTORY) history.shift();
       return buildResult({ text: withDisclosure(confirmationText) });
     }
+  }
+
+  // Estructura de oro: la primera vez que piden «una persona», Camila pregunta qué necesita
+  // y ofrece resolverlo mientras avisa (13 de 50 escalaciones eran solo eso). Si insiste, escala.
+  if (!hasImages && HUMAN_REQUEST_REGEX.test(incomingText) && !session.humanAskedAt) {
+    updateSession(userId, { humanAskedAt: new Date().toISOString() });
+    const askText = '¡Claro! 🤝 ¿Qué necesitas? Te lo resuelvo ahorita mientras le aviso al equipo.';
+    history.push({ role: 'user', content: incomingText });
+    history.push({ role: 'assistant', content: askText });
+    while (history.length > MAX_HISTORY) history.shift();
+    return buildResult({ text: withDisclosure(askText) });
   }
 
   const deterministicResponse = bypassShortcuts
@@ -1810,6 +1868,21 @@ export async function handleMessage(userId, userText, userName = '', opts = {}) 
   console.log(`💬 [${userName || userId}]: ${incomingText}`);
 
   const messages = [...effectiveHistory];
+  // Camila v2: las fotos del cliente van como imagen SOLO en este turno (el historial
+  // guarda el texto «[El cliente mandó una foto]» para no cargar la imagen en cada llamada).
+  const turnImages = (Array.isArray(opts?.images) ? opts.images : [])
+    .filter(i => /^image\/(jpeg|png|gif|webp)$/i.test(String(i?.mimetype || '').split(';')[0]) && typeof i.data === 'string' && i.data.length < 7_000_000)
+    .slice(-3);
+  if (turnImages.length && messages.length && messages[messages.length - 1].role === 'user' && typeof messages[messages.length - 1].content === 'string') {
+    const last = messages[messages.length - 1];
+    messages[messages.length - 1] = {
+      role: 'user',
+      content: [
+        ...turnImages.map(i => ({ type: 'image', source: { type: 'base64', media_type: String(i.mimetype).split(';')[0].toLowerCase(), data: i.data } })),
+        { type: 'text', text: `${last.content}\n\n(Si la foto muestra una suite, un anuncio o una captura: identifica la suite por lo que se ve —spa, tina, vista, camas— y ofrécela con precio. Nunca digas que no puedes ver imágenes.)` }
+      ]
+    };
+  }
 
   const hoy = new Date().toLocaleDateString('es-MX', {
     weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',

@@ -427,16 +427,25 @@ async function ensureSheet(sheetName: string, headers: string[]) {
   }
 }
 
-export async function createQuote(data: Omit<AdminQuote, 'rowIndex' | 'id' | 'fecha' | 'estado'>): Promise<string> {
+/**
+ * `opts.id`: el bot de WhatsApp guarda su cotización con el MISMO folio del chat (WA-…),
+ * para que el equipo la encuentre igual en el panel y en WhatsApp. Cualquier otro valor se ignora.
+ */
+export async function createQuote(
+  data: Omit<AdminQuote, 'rowIndex' | 'id' | 'fecha' | 'estado'>,
+  opts: { id?: string; estado?: AdminQuote['estado'] } = {},
+): Promise<string> {
   const client = await getSheetsClient();
   if (!client) throw new Error('Sin conexión a Google Sheets. Verifica que GOOGLE_SHEETS_CREDENTIALS y GOOGLE_SHEET_ID estén configurados.');
 
-  const id = 'COT-' + Date.now().toString(36).toUpperCase();
+  const id = opts.id && /^WA-[A-Z0-9]{4,20}$/.test(opts.id) ? opts.id : 'COT-' + Date.now().toString(36).toUpperCase();
   const fecha = new Date().toLocaleString('es-MX', { timeZone: 'America/Mexico_City' });
+  // USER_ENTERED: un teléfono «+52…» se volvería fórmula (#ERROR!). El apóstrofo lo deja como texto.
+  const texto = (v: unknown) => { const s = String(v ?? ''); return /^[=+\-@]/.test(s) ? `'${s}` : s; };
   const row = [
-    id, fecha, data.cliente, data.telefono, data.email,
+    id, fecha, texto(data.cliente), texto(data.telefono), texto(data.email),
     data.suite, data.checkin, data.checkout, data.noches,
-    data.precioTotal, 'BORRADOR', data.notas,
+    data.precioTotal, opts.estado || 'BORRADOR', texto(data.notas),
   ];
 
   const appendRow = () => sheetsCall(() =>

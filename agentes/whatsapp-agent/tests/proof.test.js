@@ -133,22 +133,24 @@ test('classifyIncomingMedia: comprobante que además pide factura sigue siendo c
 });
 
 test('classifyIncomingMedia: «pagina» y «pagar» no son pago; «ya pagué», «Pagado», «el pago» sí', () => {
-  assert.equal(classifyIncomingMedia({ mimetype: 'image/jpeg', caption: 'Vi esta suite en su pagina, esta disponible?', hasPendingQuote: false }), 'text');
-  assert.equal(classifyIncomingMedia({ mimetype: 'image/png', caption: '¿cómo puedo pagar?', hasPendingQuote: false }), 'text');
-  assert.equal(classifyIncomingMedia({ mimetype: 'image/jpeg', caption: 'Asi se ve la pagina de reservas, me marca error', hasPendingQuote: false }), 'text');
+  assert.equal(classifyIncomingMedia({ mimetype: 'image/jpeg', caption: 'Vi esta suite en su pagina, esta disponible?', hasPendingQuote: false }), 'vision');
+  assert.equal(classifyIncomingMedia({ mimetype: 'image/png', caption: '¿cómo puedo pagar?', hasPendingQuote: false }), 'vision');
+  assert.equal(classifyIncomingMedia({ mimetype: 'image/jpeg', caption: 'Asi se ve la pagina de reservas, me marca error', hasPendingQuote: false }), 'vision');
   for (const caption of ['ya pagué', 'ya pague', 'Pagado', 'ya quedó pagada', 'ahi va el pago', 'ahí va el pago del anticipo', 'pago', 'YA PAGUÉ']) {
     assert.equal(classifyIncomingMedia({ mimetype: 'image/jpeg', caption, hasPendingQuote: false }), 'proof', caption);
   }
   // «é» descompuesta (e + acento combinado) también cuenta
   assert.equal(classifyIncomingMedia({ mimetype: 'image/jpeg', caption: 'ya pague\u0301', hasPendingQuote: false }), 'proof');
   // Palabras que solo contienen «pag»
-  assert.equal(classifyIncomingMedia({ mimetype: 'image/jpeg', caption: 'mi prepago de celular', hasPendingQuote: false }), 'text');
+  assert.equal(classifyIncomingMedia({ mimetype: 'image/jpeg', caption: 'mi prepago de celular', hasPendingQuote: false }), 'vision');
 });
 
 test('classifyIncomingMedia: caption-pregunta con y sin cotización', () => {
   const caption = '¿Esta habitación tiene vista al río?';
   assert.equal(classifyIncomingMedia({ mimetype: 'image/jpeg', caption, hasPendingQuote: true }), 'proof');
-  assert.equal(classifyIncomingMedia({ mimetype: 'image/jpeg', caption, hasPendingQuote: false }), 'text');
+  // Camila v2: sin cotización la foto la ve el modelo (antes solo leía el texto).
+  assert.equal(classifyIncomingMedia({ mimetype: 'image/jpeg', caption, hasPendingQuote: false }), 'vision');
+  assert.equal(classifyIncomingMedia({ mimetype: 'image/jpeg', caption: '', hasPendingQuote: false }), 'vision');
 });
 
 // ── Búsqueda de cotización ──────────────────────────────────

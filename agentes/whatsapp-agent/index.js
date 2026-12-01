@@ -13,7 +13,7 @@
 
 import 'dotenv/config';
 import pkg from 'whatsapp-web.js';
-const { Client, LocalAuth } = pkg;
+const { Client, LocalAuth, MessageMedia } = pkg;
 import qrcode from 'qrcode-terminal';
 import { handleMessage, getStats, addToHistory, getConversationSummary, clearHistory, getSessionFolio, releaseWaHold } from './claude-handler.js';
 import {
@@ -28,6 +28,7 @@ import {
 } from './conversation-flow.js';
 import { digitsOnly, extractDigitsFromJid, normalizeMxCandidates, normalizeChatId } from './phone.js';
 import { buildQuoteGroupAlert } from './quote-summary.js';
+import { revisarPagosConLiga, documentosConfirmacion, apagarLigasDe } from './confirmacion-wa.js';
 import { appendConfirmedReservationToSheet, updateRoomStatusInDisponibilidad } from './google-sheets.js';
 import { formatWebBookingAlert } from './web-booking-notify.js';
 import { readFile } from 'node:fs/promises';
@@ -103,9 +104,12 @@ const FOLLOWUP_SCHEDULES = {
   },
   cart_abandoned: {
     delay: Number(process.env.FOLLOWUP_CART_ABANDONED_MS || (1 * 60 * 60 * 1000)),
-    message: ({ name = '' }) => {
-      const first = String(name || '').trim().split(/\s+/)[0] || 'hola';
-      return `${first}, vi que estabas cotizando tu estancia.\n\n¿Te ayudo a finalizar tu reserva? Puedo retomar tu cotización ahora mismo. ✅`;
+    message: ({ name = '', quote = null }) => {
+      const first = String(name || '').trim().split(/\s+/)[0] || 'Hola';
+      const liga = quote?.paymentLinks?.anticipo?.url;
+      return liga
+        ? `${first}, tu suite sigue apartada a tu nombre (folio ${quote.folio}) 🌿\n\nSi quieres asegurarla desde el celular, aquí está tu liga de pago con tarjeta: ${liga}\n\n¿Te ayudo con alguna duda?`
+        : `${first}, tu cotización sigue lista 🌿\n\n¿Te ayudo a terminar tu reserva o te quedó alguna duda?`;
     }
   }
 };
@@ -244,10 +248,15 @@ function scheduleAvailabilityFollowup(client, chatId, userName = '', type = 'inq
     if (hasRecentPendingQuote(chatId) && type !== 'cart_abandoned') return;
     if (checkBotPause(chatId).paused) return;
 
-    const reminder = schedule.message({ name: userName });
+    // Estructura de oro: UN solo recordatorio por cotización (antes, uno cada hora).
+    const quoteForReminder = type === 'cart_abandoned' ? findActiveQuote(chatId, contactNumber) : null;
+    if (quoteForReminder?.reminderSentAt) return;
+
+    const reminder = schedule.message({ name: userName, quote: quoteForReminder });
     try {
       markRecentBotOutgoing(chatId);
       await sendMessageRobust(chatId, reminder);
+      if (quoteForReminder?.folio) updateReservation(quoteForReminder.folio, { reminderSentAt: new Date().toISOString() });
       console.log(`⏰ Follow-up (${type}) enviado a ${chatId}`);
     } catch (err) {
       console.warn(`⚠️ No se pudo enviar follow-up (${type}) a ${chatId}:`, String(err?.message || '').split('\n')[0]);
@@ -914,7 +923,7 @@ async function processConfirmarCommand(msg) {
         ? `🧾 *Pago pendiente — al llegar al hotel:* $${pendingAmount.toLocaleString('es-MX')} MXN\n\n`
         : `🧾 *Pago pendiente:* $0 MXN (pagado completo)\n\n`) +
       `📍 *Ubicación:* https://g.co/kgs/gft1pTH\n\n` +
-      `🕒 *Check-in:* 3:00 PM | Check-out: 12:00 PM\n\n` +
+      `🕒 *Check-in:* 3:00 PM | Check-out: 11:45 AM\n\n` +
       `📖 *Información adicional:*\n` +
       `Horario del restaurante de 8:00 am a 8:00 pm (Menú disponible aquí: https://drive.google.com/file/d/1rVR7Wm8UTDBoLXw_A6kji2dT3d1CYEVk/view?usp=sharing), estacionamiento abierto las 24 hrs. Con tu reserva, aceptas nuestro reglamento interno y términos y condiciones. Puedes consultarlo aquí: https://paraisoencantado.com/t%C3%A9rminos-y-condiciones\n\n` +
       `Si necesitas ayuda con algo en específico, ¡háznoslo saber! 😊\n\n` +
@@ -930,6 +939,16 @@ async function processConfirmarCommand(msg) {
       } catch (sendErr) {
         console.error('❌ No se pudo enviar confirmación al huésped:', sendErr.message);
       }
+    }
+
+    // Camila v2: la confirmación por transferencia también lleva PDF y correo, y las
+    // ligas de tarjeta de ese folio se apagan (ya está pagado).
+    await apagarLigasDe(reservation.folio).catch(() => {});
+    try {
+      const { adjunto } = await documentosConfirmacion(reservation, { pagado: paidAmount, saldo: pendingAmount, metodo: 'transferencia' });
+      if (delivered && adjunto) await sendFilesTo(destination, [{ ...adjunto, caption: `Confirmación ${reservation.folio}` }]);
+    } catch (docErr) {
+      console.warn(`⚠️ PDF/correo de confirmación ${reservation.folio}:`, String(docErr?.message || docErr).split('\n')[0]);
     }
 
     if (!delivered) {
@@ -1065,6 +1084,22 @@ const proofs = createProofProcessor({
 });
 
 // Manda una respuesta de Camila al cliente de la ráfaga.
+// Archivos (PDF) que manda Camila después del texto. [{ filename, mimetype, data(base64), caption }]
+async function sendFilesTo(chatId, attachments = []) {
+  for (const a of attachments) {
+    if (!a?.data) continue;
+    const media = new MessageMedia(a.mimetype || 'application/pdf', a.data, a.filename || 'documento.pdf');
+    markRecentBotOutgoing(chatId);
+    await sendMessageRobust(chatId, media, { caption: a.caption || '', sendMediaAsDocument: true });
+  }
+}
+
+async function sendBurstAttachments(meta, attachments) {
+  const msg = meta?.msg;
+  if (!msg) return;
+  await sendFilesTo(msg.from, attachments);
+}
+
 async function sendBurstReply(meta, text) {
   if (!text) return;
   const msg = meta?.msg;
@@ -1219,6 +1254,7 @@ const handleBurst = createBurstHandler({
   addToHistory,
   checkBotPause,
   sendReply: sendBurstReply,
+  sendAttachments: sendBurstAttachments,
   afterReply: afterBurstReply,
   log: console,
 });
@@ -1435,6 +1471,18 @@ client.on('message', async (msg) => {
       return;
     }
 
+    if (kind === 'vision') {
+      if (pauseStatus.paused) {
+        addToHistory(msg.from, 'user', `[El cliente mandó una foto]${caption ? ` ${caption}` : ''}`);
+        return;
+      }
+      chat?.sendSeen?.()?.catch?.(() => {});
+      if (media?.data) bursts.push(msg.from, { type: 'image', mimetype, data: media.data }, burstMeta);
+      if (caption) bursts.push(msg.from, { type: 'text', text: caption }, burstMeta);
+      else if (!media?.data) bursts.push(msg.from, { type: 'unsupported_media' }, burstMeta);
+      return;
+    }
+
     // kind === 'text': el caption se contesta como un mensaje normal (p. ej. una foto
     // con una pregunta, o una constancia fiscal).
     incomingText = caption || rawCaption;
@@ -1557,6 +1605,32 @@ client.on('qr', (qr) => { latestQr = qr; waStatus = 'qr'; });
 client.on('authenticated', () => { waStatus = 'authenticated'; });
 client.on('ready', () => { latestQr = null; waStatus = 'ready'; });
 client.on('disconnected', () => { waStatus = 'disconnected'; });
+
+// ── Camila v2: pagos con liga de Stripe ─────────────────────
+// Cada 2 min revisa las cotizaciones con liga. Pago nuevo → la página registra la reserva
+// (o reporta que la suite ya no estaba) y aquí se confirma al cliente con PDF y correo.
+// Funciona sin webhook; si un día se configura STRIPE_WEBHOOK_SECRET, la página registra
+// antes y esto solo confirma (todo es idempotente).
+const PAGOS_INTERVAL_MS = envMs('PAGOS_REVISION_MS', 2 * 60 * 1000);
+setInterval(() => {
+  if (waStatus !== 'ready') return;
+  revisarPagosConLiga({
+    enviarCliente: async (userId, { text, attachments = [] }) => {
+      const to = normalizeUserJid(userId);
+      if (!to) throw new Error(`sin chat para ${userId}`);
+      markRecentBotOutgoing(to);
+      await sendMessageRobust(to, text);
+      addToHistory(userId, 'assistant', text);
+      clearAvailabilityFollowup(userId);
+      await sendFilesTo(to, attachments).catch(e => console.warn('⚠️ PDF de confirmación no salió:', e?.message));
+    },
+    avisarEquipo: async (text) => {
+      const ok = await sendToControlHotelGroup(text);
+      const hotel = digitsOnly(process.env.HOTEL_WHATSAPP_NUMBER || "");
+      if (!ok && hotel) await sendMessageRobust(`${hotel}@c.us`, text).catch(() => {});
+    },
+  }).catch(err => console.warn('⚠️ Revisión de pagos con liga:', String(err?.message || err).split('\n')[0]));
+}, PAGOS_INTERVAL_MS).unref?.();
 
 const WEB_PORT = process.env.PORT || 3001;
 const QR_TOKEN = process.env.QR_PAGE_TOKEN || ''; // opcional: protege la página con ?token=

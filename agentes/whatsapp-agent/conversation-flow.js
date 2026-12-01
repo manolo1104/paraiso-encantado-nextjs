@@ -114,6 +114,7 @@ export function createBurstHandler({
   addToHistory,
   checkBotPause,
   sendReply,
+  sendAttachments = null, // Camila v2: PDF de la cotización después del texto
   afterReply = async () => {},
   log = console,
 } = {}) {
@@ -132,6 +133,7 @@ export function createBurstHandler({
       .filter(Boolean);
     const proofs = (Array.isArray(batch?.proofs) ? batch.proofs : []).filter(Boolean);
     const unsupported = Number(batch?.unsupported) || 0;
+    const images = (Array.isArray(batch?.images) ? batch.images : []).filter(i => i && i.data);
     const combinedText = texts.join('\n');
 
     let result;
@@ -162,6 +164,9 @@ export function createBurstHandler({
         return 'proof_ack_only';
       }
 
+      // Una foto sin texto: el modelo la ve con este texto de apoyo.
+      if (!texts.length && images.length) texts.push('[El cliente mandó una foto]');
+
       // (d) Sin texto: audio, sticker u otro archivo que no se puede leer.
       if (!texts.length) {
         if (unsupported > 0 && !proofs.length) {
@@ -184,9 +189,13 @@ export function createBurstHandler({
       ].filter(Boolean).join('\n\n');
 
       // (f) UNA llamada al modelo y UNA respuesta para toda la ráfaga.
-      result = await handleMessage(key, contextBody, meta.userName || '', { contactNumber: meta.contactNumber || '' });
+      result = await handleMessage(key, contextBody, meta.userName || '', { contactNumber: meta.contactNumber || '', ...(images.length ? { images } : {}) });
       if (typeof result === 'string') result = { text: result };
       if (result?.text) await sendReply(meta, result.text);
+      if (result?.attachments?.length && typeof sendAttachments === 'function') {
+        // Un PDF que no sale no debe disparar la disculpa: el texto ya llegó.
+        try { await sendAttachments(meta, result.attachments); } catch (err) { say('warn', `⚠️ No salió el PDF a ${key}:`, err?.message || err); }
+      }
     } catch (err) {
       say('error', `❌ Error procesando la ráfaga de ${key}:`, err);
       const e = err instanceof Error ? err : new Error(String(err));
