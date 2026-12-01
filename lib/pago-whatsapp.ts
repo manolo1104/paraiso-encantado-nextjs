@@ -216,50 +216,84 @@ export async function registrarPagoWhatsApp(ses: Stripe.Checkout.Session): Promi
   const habitaciones = habitacionesDeMeta(String(md.habitaciones || ''));
   if (!habitaciones.length) return { estado: 'error', mensaje: 'la sesión no trae habitaciones' };
 
-  // 3) Las suites siguen libres (sin contar el apartado propio de esta cotización).
+  const r = await registrarReservaEnHoja({
+    folio, cliente: md.cliente || '', telefono: md.telefono || '',
+    email: md.email || ses.customer_details?.email || '',
+    habitaciones, checkin: md.checkin, checkout: md.checkout,
+    noches: Number(md.noches) || 0, personas: Number(md.personas) || 0,
+    total, pagado: montoPagado, referencia: pi,
+    nota: `${md.prueba === '1' ? 'PRUEBA DEL PROBADOR — borrar. ' : ''}Reserva por WhatsApp (Camila). Pagó ${pesos(montoPagado)} con liga de Stripe (${tipo}).`,
+  });
+  if (r.estado === 'conflicto') return { estado: 'conflicto', folio, tipo, montoPagado, ocupadas: r.ocupadas, paymentIntentId: pi, sesionPagada: ses.id };
+  if (r.estado === 'error') return r;
+  return { estado: 'registrado', folio, tipo, montoPagado, total, saldo: Math.max(0, total - montoPagado), paymentIntentId: pi, yaExistia: r.estado === 'ya_existia', sesionPagada: ses.id };
+}
+
+export type DatosReserva = {
+  folio: string; cliente: string; telefono?: string; email?: string;
+  habitaciones: HabitacionLiga[]; checkin: string; checkout: string;
+  noches?: number; personas?: number; total: number; pagado: number;
+  /** Va en la columna M (la del payment_intent): única por reserva. */
+  referencia: string;
+  nota: string;
+};
+
+/**
+ * Registra una reserva de WhatsApp en la hoja (Reservas + noches bloqueadas + apartado
+ * suelto). La usan el pago con liga, el /recibido de Mario y la confirmación que Camila
+ * detecta en la plática. Idempotente por folio. NUNCA registra si una suite ya no está libre.
+ */
+export async function registrarReservaEnHoja(d: DatosReserva): Promise<
+  { estado: 'registrado' } | { estado: 'ya_existia' } | { estado: 'conflicto'; ocupadas: string[] } | { estado: 'error'; mensaje: string }
+> {
+  if (!FOLIO_RE.test(d.folio)) return { estado: 'error', mensaje: 'folio inválido' };
+  if (!d.habitaciones.length) return { estado: 'error', mensaje: 'sin habitaciones' };
+  try {
+    if (await findBookingByFolio(d.folio)) return { estado: 'ya_existia' };
+  } catch (e: any) {
+    return { estado: 'error', mensaje: `no se pudo leer Reservas: ${e.message}` };
+  }
+
+  // Las suites siguen libres (sin contar el apartado propio de esta cotización).
   const tramos = new Map<string, { checkin: string; checkout: string; nombres: string[] }>();
-  for (const h of habitaciones) {
+  for (const h of d.habitaciones) {
     const k = `${h.checkin}|${h.checkout}`;
     if (!tramos.has(k)) tramos.set(k, { checkin: h.checkin, checkout: h.checkout, nombres: [] });
     tramos.get(k)!.nombres.push(h.nombre);
   }
   const ocupadas: string[] = [];
   for (const t of tramos.values()) {
-    const r = await checkAvailability(t.checkin, t.checkout, t.nombres, `wa-${folio}`);
+    const r = await checkAvailability(t.checkin, t.checkout, t.nombres, `wa-${d.folio}`);
     if (r.degraded) return { estado: 'error', mensaje: 'no se pudo verificar disponibilidad' };
     if (!r.available) ocupadas.push(...(r.unavailableRooms || []));
   }
-  if (ocupadas.length) {
-    return { estado: 'conflicto', folio, tipo, montoPagado, ocupadas, paymentIntentId: pi, sesionPagada: ses.id };
-  }
+  if (ocupadas.length) return { estado: 'conflicto', ocupadas };
 
-  // 4) Registrar con el folio del chat, bloquear noches y soltar el apartado.
-  const personas = Math.max(1, Number(md.personas) || habitaciones.reduce((s, h) => s + h.personas, 0));
-  const saldo = Math.max(0, total - montoPagado);
+  const personas = Math.max(1, Number(d.personas) || d.habitaciones.reduce((s, h) => s + h.personas, 0));
+  const saldo = Math.max(0, d.total - d.pagado);
   const guardado = await addBookingToSheet({
-    confirmation_number: folio,
-    customer_name: md.cliente || '',
-    customer_phone: md.telefono || 'N/A',
-    email: md.email || ses.customer_details?.email || '',
-    total,
-    anticipo: montoPagado,
-    payment_intent_id: pi,
+    confirmation_number: d.folio,
+    customer_name: d.cliente,
+    customer_phone: d.telefono || 'N/A',
+    email: d.email || '',
+    total: d.total,
+    anticipo: d.pagado,
+    payment_intent_id: d.referencia,
     booking_details: {
-      checkin: md.checkin, checkout: md.checkout,
-      nights: Number(md.noches) || undefined,
+      checkin: d.checkin, checkout: d.checkout,
+      nights: Number(d.noches) || undefined,
       guests: personas, adults: personas, minors: 0, children: 0,
-      notes: `${md.prueba === '1' ? 'PRUEBA DEL PROBADOR — borrar. ' : ''}Reserva por WhatsApp (Camila). Pagó ${pesos(montoPagado)} con liga de Stripe (${tipo}).${saldo > 0 ? ` Saldo al llegar ${pesos(saldo)}.` : ' Pagada completa.'}`,
+      notes: `${d.nota}${saldo > 0 ? ` Saldo al llegar ${pesos(saldo)}.` : ' Pagada completa.'}`,
     },
-    rooms: habitaciones.map(h => ({ name: h.nombre, guestCount: h.personas })),
+    rooms: d.habitaciones.map(h => ({ name: h.nombre, guestCount: h.personas })),
     how_did_you_hear: 'WhatsApp',
     created_at: new Date().toISOString(),
   });
   if (!guardado) return { estado: 'error', mensaje: 'no se pudo guardar en Reservas' };
 
   for (const t of tramos.values()) await blockDates(t.checkin, t.checkout, t.nombres);
-  await removeTemporaryBlock(`wa-${folio}`).catch(() => {});
-
-  return { estado: 'registrado', folio, tipo, montoPagado, total, saldo, paymentIntentId: pi, yaExistia: false, sesionPagada: ses.id };
+  await removeTemporaryBlock(`wa-${d.folio}`).catch(() => {});
+  return { estado: 'registrado' };
 }
 
 /**

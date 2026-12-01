@@ -7,8 +7,8 @@
  * Lo que en WhatsApp iría al grupo Control Hotel aparece en la columna «Equipo».
  *
  * Qué NO hace: no conecta WhatsApp, no le escribe a nadie por WhatsApp.
- * «Confirmar transferencia» simula /confirmar SIN escribir la reserva en la hoja.
- * El pago con liga SÍ registra la reserva en la hoja (es lo que se quiere probar).
+ * «Mario: /recibido», «El equipo confirma en el chat» y el pago con liga SÍ registran la
+ * reserva en la hoja y bloquean las noches (es lo que se quiere probar): usar fechas lejanas.
  *
  * Uso (desde agentes/whatsapp-agent, con la página local en :3005):
  *   BOOKING_API_URL=http://localhost:3005 RESERVATIONS_FILE=/tmp/x.json node scripts/probador.js
@@ -29,7 +29,8 @@ if (!process.env.RESERVATIONS_FILE) {
 }
 
 const { handleMessage, addToHistory, clearHistory } = await import('../claude-handler.js');
-const { revisarPagosConLiga, documentosConfirmacion, apagarLigasDe } = await import('../confirmacion-wa.js');
+const { revisarPagosConLiga, documentosConfirmacion, apagarLigasDe, ejecutarRecibido, confirmarReservaManual, textoAvisoComprobante } = await import('../confirmacion-wa.js');
+const { detectaConfirmacionDelEquipo } = await import('../recibido.js');
 const { getByFolio, getByUser, confirmPayment, markPaymentProofReceived } = await import('../reservations.js');
 const { reservationAmounts } = await import('../conversation-flow.js');
 const { buildQuoteGroupAlert } = await import('../quote-summary.js');
@@ -99,7 +100,7 @@ function comprobante() {
   push('cliente', '🧾 (comprobante de transferencia)');
   if (rec) {
     push('camila', `✅ ¡Gracias! Recibimos tu comprobante del folio *${rec.folio}*. El equipo lo verifica y te mando la confirmación por aquí. 🌿`);
-    push('equipo', `🧾 Comprobante recibido · ${rec.folio}. Para confirmar: /confirmar ${rec.folio}`);
+    push('equipo', `📲 (a Mario, por WhatsApp)\n${textoAvisoComprobante(rec)}`);
   } else {
     push('camila', 'Gracias 🙏 No encuentro una cotización activa; ¿me confirmas a nombre de quién está?');
   }
@@ -136,6 +137,28 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/comprobante') { comprobante(); return send(200, { ok: true }); }
       if (url.pathname === '/revisar-pago') { send(202, { ok: true }); revisarPagos(); return; }
       if (url.pathname === '/confirmar') { send(202, { ok: true }); confirmarTransferencia().catch(e => push('sistema', `Error: ${e.message}`)); return; }
+      if (url.pathname === '/mario') {
+        const texto = String(b.texto || '/recibido').trim();
+        send(202, { ok: true });
+        push('equipo', `👤 Mario: ${texto}`);
+        ejecutarRecibido({ texto, confirmadoPor: 'Mario (probador)', io })
+          .then(r => push('equipo', r || `(«${texto}» no es un comando)`))
+          .catch(e => push('sistema', `Error: ${e.message}`));
+        return;
+      }
+      if (url.pathname === '/equipo-chat') {
+        const texto = String(b.texto || 'Listo, tu reserva quedó confirmada 🌿').trim();
+        send(202, { ok: true });
+        push('cliente', `👤 (el equipo escribió en este chat) ${texto}`);
+        addToHistory(chatId, 'assistant', texto);
+        const rec = getByUser(chatId);
+        if (!detectaConfirmacionDelEquipo(texto)) { push('sistema', 'Camila no lo tomó como confirmación (no registra nada).'); return; }
+        if (!rec || rec.status !== 'PENDIENTE_PAGO') { push('sistema', 'Camila detectó la confirmación, pero no hay cotización pendiente en este chat.'); return; }
+        confirmarReservaManual(rec, { metodo: 'transferencia', confirmadoPor: 'equipo (en el chat)', origen: 'chat', io: {
+          ...io, enviarCliente: async (userId, { attachments = [] }) => io.enviarCliente(userId, { text: '📎', attachments })
+        } }).then(r => push('equipo', r.texto)).catch(e => push('sistema', `Error: ${e.message}`));
+        return;
+      }
       if (url.pathname === '/nueva') {
         clearHistory(chatId); chatId = nuevoChat(); eventos.length = 0; archivos.clear();
         push('sistema', 'Plática nueva. Escribe como si fueras un cliente.');

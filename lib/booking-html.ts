@@ -20,6 +20,15 @@ export function fmtDateFull(d: string): string {
   const [y, m, day] = d.split('-');
   return `${parseInt(day)} de ${MONTHS_SHORT[parseInt(m)-1].toLowerCase()} ${y}`;
 }
+/** «d de mes AAAA» n días antes de la llegada (política: +7 días 100 %, 3–7 días 50 %, <72 h cambio de fecha). */
+export function fechaAntes(checkin: string, dias: number): string {
+  if (!checkin) return '—';
+  const d = new Date(checkin + 'T12:00:00');
+  d.setDate(d.getDate() - dias);
+  const months = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+  return `${d.getDate()} de ${months[d.getMonth()]} ${d.getFullYear()}`;
+}
+
 export function calcCancelDate72h(checkin: string): string {
   const d = new Date(checkin + 'T00:00:00');
   d.setDate(d.getDate() - 3);
@@ -460,8 +469,8 @@ body { background: #e8e4dc; font-family: 'Jost', sans-serif; font-weight: 300; c
     <div class="cancel-banner">
       <div class="cancel-icon">✓</div>
       <div>
-        <p class="cancel-title">Cancelación gratuita disponible</p>
-        <p class="cancel-date-str">Puedes cancelar sin costo hasta el <strong>${p.cancelDateStr}.</strong> Después aplica el cargo total.</p>
+        <p class="cancel-title">Política de cancelación</p>
+        <p class="cancel-date-str">Hasta el <strong>${fechaAntes(p.checkin, 7)}</strong>: reembolso del 100 %.<br>Hasta el <strong>${fechaAntes(p.checkin, 3)}</strong>: reembolso del 50 %.<br>Con menos de 72 h para tu llegada: solo cambio de fecha.</p>
       </div>
     </div>
 

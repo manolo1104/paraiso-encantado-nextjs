@@ -41,7 +41,8 @@
   <span class="folio" id="folio">Sin cotización</span>
   <div class="acciones">
     <button id="btnComprobante" title="Simula que el cliente manda la foto de su transferencia">🧾 Mandar comprobante</button>
-    <button id="btnConfirmar" title="Simula /confirmar del equipo (no escribe en la hoja)">✅ Confirmar transferencia</button>
+    <button id="btnMario" title="Mario escribe /recibido: registra la reserva en la hoja y bloquea las noches">📲 Mario: /recibido</button>
+    <button id="btnEquipoChat" title="El equipo le escribe al cliente «tu reserva quedó confirmada»: Camila lo detecta y la registra">👤 Equipo confirma en el chat</button>
     <button id="btnRevisar" title="Revisa ya si se pagó la liga (se revisa solo cada 30 s)">💳 Revisar pago ahora</button>
     <button id="btnNueva">↺ Plática nueva</button>
   </div>
@@ -115,7 +116,8 @@
   });
 
   $('btnComprobante').onclick = () => post('/comprobante');
-  $('btnConfirmar').onclick = () => post('/confirmar');
+  $('btnMario').onclick = () => post('/mario', { texto: '/recibido' });
+  $('btnEquipoChat').onclick = () => post('/equipo-chat', { texto: 'Listo, recibimos tu pago y tu reserva quedó confirmada 🌿' });
   $('btnRevisar').onclick = () => post('/revisar-pago');
   $('btnNueva').onclick = async () => { await post('/nueva'); $('chat').innerHTML = ''; $('equipo').innerHTML = ''; ultimo = 0; };
   sondear();

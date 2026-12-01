@@ -162,3 +162,31 @@ export async function htmlDocumentoPanel(datos) {
     return null;
   }
 }
+
+/** Registra en Reservas (con noches bloqueadas) una reserva pagada por transferencia/OXXO. */
+export async function registrarReserva(record, { pagado, metodo = 'transferencia', confirmadoPor = '' } = {}) {
+  const rooms = Array.isArray(record?.rooms) ? record.rooms : [];
+  try {
+    return await post('/api/agent/reserva/registrar', {
+      folio: record.folio,
+      cliente: record.guestName || record.userName || '',
+      email: record.guestEmail || '',
+      telefono: record.waNumber || '',
+      habitaciones: rooms.map(r => ({
+        nombre: r.backendName || r.name, personas: Number(r.guests) || 1,
+        checkin: r.checkin || record.checkin, checkout: r.checkout || record.checkout
+      })),
+      checkin: record.checkin,
+      checkout: record.checkout,
+      noches: Number(record.nights) || 1,
+      personas: Number(record.guests) || rooms.reduce((s, r) => s + Number(r.guests || 0), 0) || 1,
+      total: Number(record.totalPrice) || 0,
+      pagado: Number(pagado) || 0,
+      metodo,
+      confirmadoPor
+    }, 30000);
+  } catch (err) {
+    console.warn(`⚠️ Registro de ${record?.folio}:`, err.message);
+    return { estado: 'error', mensaje: err.message };
+  }
+}

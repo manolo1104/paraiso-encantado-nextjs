@@ -11,7 +11,8 @@
 import { getPending, getByFolio, confirmPayment, updateReservation, markPaymentProofReceived } from './reservations.js';
 import { formatMXN, formatDateLongEs, plural } from './format-mx.js';
 import { htmlConfirmacion, renderPdf } from './documentos.js';
-import { revisarPago, expirarLigas, enviarCorreo, linkIds, htmlDocumentoPanel } from './pagos-wa.js';
+import { revisarPago, expirarLigas, enviarCorreo, linkIds, htmlDocumentoPanel, registrarReserva } from './pagos-wa.js';
+import { parseRecibido, pendientesDeConfirmar, resolverFolio, textoLista } from './recibido.js';
 import { reservationAmounts } from './conversation-flow.js';
 
 const MAPA = 'https://maps.app.goo.gl/uZLvdvuZNQNZP9mF9';
@@ -48,6 +49,8 @@ export async function guiaBienvenida() {
 // Las ligas viven 23 h; se revisan un poco más por si el pago entró justo al final.
 const VENTANA_REVISION_MS = 26 * 60 * 60 * 1000;
 
+// wa.me solo con un número completo (10+ dígitos); un @lid o un chat de prueba no lo es.
+const waLink = (r) => (String(r?.waNumber || '').replace(/\D/g, '').length >= 10 ? ` · wa.me/${String(r.waNumber).replace(/\D/g, '')}` : '');
 const roomsOf = (r) => (Array.isArray(r?.rooms) && r.rooms.length ? r.rooms : (r?.room ? [r.room] : []));
 
 /** El mensaje que el equipo ya usa y funciona (estructura de oro, etapa 7). */
@@ -160,7 +163,7 @@ export async function revisarPagosConLiga(io) {
 }
 
 async function aplicarResultado(rec, r, io) {
-  const quien = `${rec.guestName || rec.userName || 'Cliente'}${rec.waNumber ? ` · wa.me/${rec.waNumber}` : ''}`;
+  const quien = `${rec.guestName || rec.userName || 'Cliente'}${waLink(rec)}`;
   if (r.estado === 'registrado') {
     const pagado = Number(r.montoPagado) || 0;
     const saldo = Math.max(0, Number(r.saldo) || 0);
@@ -210,3 +213,91 @@ export async function apagarLigasDe(folio) {
 }
 
 export { reservationAmounts };
+
+// ── Confirmación de transferencia / OXXO (Mario con /recibido, /confirmar o el equipo en el chat) ──
+
+/**
+ * Registra la reserva en el panel (Reservas + noches bloqueadas), la marca RESERVADO, apaga
+ * las ligas y le manda al cliente la confirmación con PDF + guía (y correo). Si una suite
+ * ya no está libre NO confirma y lo dice.
+ * @param {object} record  folio PENDIENTE_PAGO
+ * @param {{ metodo?: string, confirmadoPor?: string, origen?: string, avisarCliente?: boolean, io: object }} opts
+ * @returns {Promise<{ ok: boolean, estado: string, texto: string }>}
+ */
+export async function confirmarReservaManual(record, { metodo = 'transferencia', confirmadoPor = '', origen = 'recibido', avisarCliente = true, io }) {
+  if (!record || record.status !== 'PENDIENTE_PAGO') {
+    return { ok: false, estado: 'no_pendiente', texto: `El folio ${record?.folio || ''} no está pendiente de pago (${record?.status || 'no existe'}).` };
+  }
+  const { deposit } = reservationAmounts(record);
+  const pagado = Number(deposit) || 0;
+  const r = await registrarReserva(record, { pagado, metodo, confirmadoPor });
+  if (r?.estado === 'conflicto') {
+    updateReservation(record.folio, { paymentCheck: 'conflicto_manual', amountPaid: pagado });
+    return { ok: false, estado: 'conflicto', texto: `🚨 NO confirmé ${record.folio}: ${(r.ocupadas || []).join(', ')} ya está ocupada en esas fechas. Ofrécele otra suite o la devolución.` };
+  }
+  if (!r || (r.estado !== 'registrado' && r.estado !== 'ya_existia')) {
+    return { ok: false, estado: 'error', texto: `⚠️ No pude registrar ${record.folio} en el panel (${r?.mensaje || 'falla de la página'}). Inténtalo otra vez en un momento.` };
+  }
+
+  confirmPayment(record.folio);
+  updateReservation(record.folio, {
+    paymentCheck: `confirmado_${origen}`, paidVia: metodo, amountPaid: pagado,
+    confirmedBy: confirmadoPor || null, paidAt: new Date().toISOString()
+  });
+  await apagarLigasDe(record.folio).catch(() => {});
+  const fresh = getByFolio(record.folio);
+  const saldo = Math.max(0, (Number(fresh.totalPrice) || 0) - pagado);
+  const pago = { pagado, saldo, metodo };
+  const { adjuntos, correo } = await documentosConfirmacion(fresh, pago);
+  if (avisarCliente) {
+    await io.enviarCliente(fresh.userId, { text: textoConfirmacion(fresh, pago), attachments: adjuntos });
+  }
+  const suites = roomsOf(fresh).map(x => x.name).join(', ');
+  await io.avisarEquipo(
+    `✅ *Reserva confirmada (${metodo})*\n\n🧾 ${fresh.folio} · ${fresh.guestName || fresh.userName || 'Cliente'}${waLink(fresh)}\n` +
+    `🏡 ${suites}\n📅 ${formatDateLongEs(fresh.checkin)} → ${formatDateLongEs(fresh.checkout)}\n` +
+    `💰 Pagó ${formatMXN(pagado)} · pendiente ${formatMXN(saldo)} al llegar\n` +
+    `${confirmadoPor ? `👤 Confirmó: ${confirmadoPor}\n` : ''}` +
+    `Ya está en Reservas con las noches bloqueadas.${avisarCliente ? ` El cliente recibió su confirmación con PDF y la guía${correo ? ' (y por correo)' : ''}.` : ''}`
+  ).catch(() => {});
+  return {
+    ok: true, estado: r.estado,
+    texto: `✅ Listo: *${fresh.folio}* (${fresh.guestName || fresh.userName || 'cliente'}, ${suites}) quedó confirmada, en el panel y con las noches bloqueadas.${avisarCliente ? ' Ya le mandé su confirmación con PDF y la guía.' : ''}`
+  };
+}
+
+/**
+ * Atiende «/recibido» (o «/confirmar») venga de donde venga. Devuelve el texto de respuesta
+ * para quien escribió el comando.
+ * @param {{ texto: string, quotedText?: string, chatUserId?: string|null, confirmadoPor?: string, io: object }} p
+ */
+export async function ejecutarRecibido({ texto, quotedText = '', chatUserId = null, confirmadoPor = '', io }) {
+  const parsed = parseRecibido(texto);
+  if (!parsed) return null;
+  const pendientes = pendientesDeConfirmar(getPending());
+  const chatQuote = chatUserId ? (getPending().filter(r => r.userId === chatUserId)
+    .sort((a, b) => (new Date(b.createdAt).getTime() || 0) - (new Date(a.createdAt).getTime() || 0))[0] || null) : null;
+  const res = resolverFolio({ parsed, quotedText, chatQuote, pendientes });
+  if (res.lista) return res.error ? `${res.error}\n\n${textoLista(res.lista)}` : textoLista(res.lista);
+  if (res.error) return `ℹ️ ${res.error}`;
+  const record = getByFolio(res.folio);
+  if (!record) return `❌ No encontré el folio ${res.folio}.`;
+  if (record.status === 'REEMPLAZADA' && !parsed.forzar) {
+    return `⚠️ ${record.folio} fue reemplazada por ${record.supersededBy || 'otra cotización'}. Usa /recibido ${record.supersededBy || '<folio nuevo>'} (o «/recibido ${record.folio} forzar»).`;
+  }
+  if (record.status === 'REEMPLAZADA' && parsed.forzar) updateReservation(record.folio, { status: 'PENDIENTE_PAGO' });
+  if (record.status === 'RESERVADO') return `ℹ️ ${record.folio} ya estaba confirmada.`;
+  const metodo = /oxxo/i.test(String(record.lastProofCaption || '')) ? 'OXXO' : 'transferencia';
+  const r = await confirmarReservaManual(getByFolio(record.folio), { metodo, confirmadoPor, origen: 'recibido', io });
+  return r.texto;
+}
+
+/** Mensaje para Mario cuando llega un comprobante. */
+export function textoAvisoComprobante(record) {
+  const { deposit, total } = reservationAmounts(record);
+  return `🧾 *Comprobante para revisar*\n\n` +
+    `👤 ${record.guestName || record.userName || 'Cliente'}${waLink(record)}\n` +
+    `🧾 Folio ${record.folio}\n🏡 ${roomsOf(record).map(x => x.name).join(', ')} · ${formatDateLongEs(record.checkin)} → ${formatDateLongEs(record.checkout)}\n` +
+    `💰 Debe llegar: *${formatMXN(deposit)}* (total ${formatMXN(total)})\n\n` +
+    `¿Ya te llegó? Responde */recibido* y yo registro la reserva, bloqueo las noches y le mando su confirmación.`;
+}

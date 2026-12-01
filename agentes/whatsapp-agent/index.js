@@ -28,7 +28,8 @@ import {
 } from './conversation-flow.js';
 import { digitsOnly, extractDigitsFromJid, normalizeMxCandidates, normalizeChatId } from './phone.js';
 import { buildQuoteGroupAlert } from './quote-summary.js';
-import { revisarPagosConLiga, documentosConfirmacion, apagarLigasDe } from './confirmacion-wa.js';
+import { revisarPagosConLiga, documentosConfirmacion, apagarLigasDe, ejecutarRecibido, confirmarReservaManual, textoAvisoComprobante } from './confirmacion-wa.js';
+import { parseRecibido, detectaConfirmacionDelEquipo } from './recibido.js';
 import { appendConfirmedReservationToSheet, updateRoomStatusInDisponibilidad } from './google-sheets.js';
 import { formatWebBookingAlert } from './web-booking-notify.js';
 import { readFile } from 'node:fs/promises';
@@ -399,7 +400,8 @@ const DEFAULT_TEMPLATE_PATHS = [
 function getAuthorizedHotelNumbers() {
   const combined = [
     process.env.HOTEL_WHATSAPP_NUMBER,
-    process.env.HOTEL_AUTH_COMMAND_NUMBERS
+    process.env.HOTEL_AUTH_COMMAND_NUMBERS,
+    process.env.CONFIRMA_PAGOS_NUMEROS
   ].filter(Boolean).join(',');
 
   return combined
@@ -506,9 +508,11 @@ function isAuthorizedHotelCommand(msg) {
   const configuredNumbers = getAuthorizedHotelNumbers();
   if (!configuredNumbers.length) return false;
 
-  const sender = extractDigitsFromJid(msg.from);
+  const isGroup = String(msg.from || '').includes('@g.us');
+  const sender = extractDigitsFromJid(isGroup ? (msg.author || '') : msg.from);
+  if (!sender) return false;
   const allowed = configuredNumbers.flatMap(normalizeMxCandidates);
-  return allowed.includes(sender);
+  return normalizeMxCandidates(sender).some(v => allowed.includes(v));
 }
 
 function normalizeUserJid(userId = '') {
@@ -798,6 +802,53 @@ client.on('disconnected', (reason) => {
 
 // ── Lógica del comando /reservar ────────────────────────
 
+const ioConfirmaciones = {
+  enviarCliente: async (userId, { text, attachments = [] }) => {
+    const to = normalizeUserJid(userId);
+    if (!to) throw new Error(`sin chat para ${userId}`);
+    markRecentBotOutgoing(to);
+    if (text) {
+      await sendMessageRobust(to, text);
+      addToHistory(userId, 'assistant', text);
+    }
+    clearAvailabilityFollowup(userId);
+    await sendFilesTo(to, attachments).catch(e => console.warn('⚠️ PDF de confirmación no salió:', e?.message));
+  },
+  avisarEquipo: async (text) => {
+    const ok = await sendToControlHotelGroup(text);
+    const hotel = digitsOnly(process.env.HOTEL_WHATSAPP_NUMBER || '');
+    if (!ok && hotel) await sendMessageRobust(`${hotel}@c.us`, text).catch(() => {});
+  },
+};
+
+// Chat propio del teléfono del hotel («Mensaje para mí»).
+function isOwnChat(jid = '') {
+  const own = digitsOnly(client?.info?.wid?.user || process.env.HOTEL_WHATSAPP_NUMBER || '');
+  if (!own) return false;
+  return normalizeMxCandidates(extractDigitsFromJid(jid)).some(v => normalizeMxCandidates(own).includes(v));
+}
+
+// Quién confirma transferencias/OXXO (Mario). Les llega cada comprobante y pueden escribir /recibido.
+function getConfirmadoresPagos() {
+  return String(process.env.CONFIRMA_PAGOS_NUMEROS || '').split(',').map(n => digitsOnly(n)).filter(Boolean);
+}
+
+async function avisarComprobanteAConfirmadores(folio, media) {
+  const record = folio ? getByFolio(folio) : null;
+  const numeros = getConfirmadoresPagos();
+  if (!record || !numeros.length) return;
+  for (const n of numeros) {
+    const to = `${n}@c.us`;
+    try {
+      markRecentBotOutgoing(to);
+      if (media?.data) await sendMessageRobust(to, new MessageMedia(media.mimetype, media.data, media.filename || 'comprobante'));
+      await sendMessageRobust(to, textoAvisoComprobante(record));
+    } catch (err) {
+      console.warn(`⚠️ No se pudo avisar del comprobante a ${n}:`, String(err?.message || err).split('\n')[0]);
+    }
+  }
+}
+
 async function processConfirmarCommand(msg) {
   const body = (msg.body || '').trim();
 
@@ -824,199 +875,30 @@ async function processConfirmarCommand(msg) {
     return true;
   }
 
-  if (!/^\/(reservar|confirmar)\s+/i.test(body)) return false;
-
-  // "/confirmar WA-XXX" o "/confirmar WA-XXX forzar"
-  const { folio, force } = parseConfirmCommand(body) || { folio: '', force: false };
-
-  if (!folio) {
-    await msg.reply('Uso: /reservar FOLIO (también puedes usar /confirmar FOLIO)');
-    return true;
-  }
-
+  // /recibido (o /confirmar, /reservar) — con o sin folio. Ver recibido.js y confirmarReservaManual.
+  if (!parseRecibido(body)) return false;
   try {
-    // Un folio REEMPLAZADA es una cotización vieja: el cliente cambió fechas o suite y
-    // su apartado ya se liberó. Confirmarla por error dejaría una reserva fantasma.
-    const existing = getByFolio(folio);
-    if (existing?.status === 'REEMPLAZADA' && !force) {
-      const newer = existing.supersededBy || '';
-      await msg.reply(newer
-        ? `⚠️ El folio *${existing.folio}* fue reemplazado por *${newer}*. Usa /confirmar ${newer}\n\n(Si de verdad quieres confirmar el folio viejo, escribe /confirmar ${existing.folio} forzar)`
-        : `⚠️ El folio *${existing.folio}* fue reemplazado por otra cotización. Revisa el folio vigente del cliente.\n\n(Si de verdad quieres confirmar el folio viejo, escribe /confirmar ${existing.folio} forzar)`);
-      return true;
+    let quotedText = '';
+    if (msg.hasQuotedMsg) {
+      try { quotedText = String((await msg.getQuotedMessage())?.body || ''); } catch { /* sin cita */ }
     }
-    if (existing?.status === 'REEMPLAZADA' && force) {
-      console.warn(`⚠️ /confirmar ${existing.folio} forzado sobre un folio REEMPLAZADA (reemplazado por ${existing.supersededBy || '¿?'})`);
-    }
-
-    const reservation = confirmPayment(existing?.folio || folio);
-    if (!reservation) {
-      await msg.reply(`❌ No encontré una reserva con folio *${folio}*.`);
-      return true;
-    }
-
-    // Reserva confirmada → cancelar cualquier recordatorio pendiente del huésped
-    // (ya no debe recibir "¿aún quieres reservar?", reporte 4.4).
-    if (reservation.userId) clearAvailabilityFollowup(reservation.userId);
-
-    let sheetResult = null;
-    try {
-      sheetResult = await appendConfirmedReservationToSheet(reservation);
-      if (sheetResult?.alreadyExists) {
-        console.log(`ℹ️ Reserva ${reservation.folio} ya estaba registrada en Google Sheets.`);
-      } else {
-        console.log(`✅ Reserva ${reservation.folio} registrada en Google Sheets (${sheetResult?.updatedRange || 'sin rango'}).`);
-      }
-    } catch (sheetErr) {
-      console.error(`❌ No se pudo registrar reserva ${reservation.folio} en Google Sheets:`, sheetErr.message);
-    }
-
-    // La reserva ya ocupa sus noches en Reservas/Disponibilidad: el apartado de 3 h de la
-    // cotización (wa-<folio>) sobra y, si se queda, frena al motor web y al panel.
-    if (sheetResult?.success || sheetResult?.alreadyExists) {
-      await releaseWaHold(reservation.folio).catch(() => {});
-    }
-
-    // Actualizar estado en pestaña Disponibilidad: BLOQUEADO TEMPORAL → RESERVADO
-    try {
-      const dispResult = await updateRoomStatusInDisponibilidad(reservation.folio, 'RESERVADO');
-      if (dispResult.success) {
-        console.log(`🔒 Disponibilidad actualizada a RESERVADO: ${reservation.folio} (filas ${dispResult.updatedRows?.join(', ')})`);
-      } else {
-        console.warn(`⚠️ No se actualizó Disponibilidad para ${reservation.folio}: ${dispResult.reason}`);
-      }
-    } catch (dispErr) {
-      console.error(`❌ Error actualizando Disponibilidad para ${reservation.folio}:`, dispErr.message);
-    }
-
-    const destination = normalizeUserJid(reservation.userId);
-    const guestFirstName = (reservation.guestName || reservation.userName || '').split(' ')[0];
-    // Pago recibido = el anticipo; pendiente = el saldo guardado (o total − anticipo en folios viejos).
-    const { total: totalAmount, deposit: paidAmount, saldo: pendingAmount } = reservationAmounts(reservation);
-    const toursSection = Array.isArray(reservation.tours) && reservation.tours.length > 0
-      ? `\n🌊 *Tours:*\n${reservation.tours.map(t => `· ${t?.name || 'Tour'}${t?.participants ? ` (${t.participants} persona${Number(t.participants) === 1 ? '' : 's'})` : ''}`).join('\n')}\n`
-      : '';
-    const roomsTotal = Number(reservation.roomsTotal ?? reservation.totalPrice ?? 0);
-    const toursTotal = Number(reservation.toursTotal ?? 0);
-    const discount = Number(reservation.discount || 0);
-    const stayLines = discount > 0
-      ? `🏨 *Hospedaje:* $${Number(reservation.subtotal || (totalAmount + discount)).toLocaleString('es-MX')} MXN\n` +
-        `🎁 *Descuento de grupo:* −$${discount.toLocaleString('es-MX')} MXN\n` +
-        `💰 *Total:* $${totalAmount.toLocaleString('es-MX')} MXN\n`
-      : `🏨 *Hospedaje:* $${roomsTotal.toLocaleString('es-MX')} MXN\n`;
-    const confirmationText =
-      `🌟 *¡Tu reserva ha sido confirmada!* 🌟\n` +
-      `¡Gracias por tu preferencia!\n\n` +
-      `Hola ${guestFirstName}, esperamos que tu estancia en Hotel Paraíso Encantado sea amena, que disfrutes de nuestras instalaciones y goces de la mágica aventura en la Huasteca Potosina. ✨\n\n` +
-      `🧾 *Folio de reserva:* ${reservation.folio}\n\n` +
-      `📅 *Fechas:*\n` +
-      `Check-in: ${formatLongDate(reservation.checkin)}\n` +
-      `Check-out: ${formatLongDate(reservation.checkout)}\n\n` +
-      `🏠 *Habitación:*\n${(Array.isArray(reservation.rooms) && reservation.rooms.length > 0 ? reservation.rooms : [reservation.room]).map(r => `· ${r?.name || ''}${r?.guests ? ` (${r.guests} huésped${Number(r.guests) === 1 ? '' : 'es'})` : ''}`).join('\n')}\n\n` +
-      `${toursSection ? `${toursSection}\n` : ''}` +
-      `👤 *Total huéspedes:* ${reservation.guests}\n\n` +
-      stayLines +
-      `${toursTotal > 0 ? `🌊 *Tours:* $${toursTotal.toLocaleString('es-MX')} MXN\n` : ''}` +
-      `\n` +
-      `💰 *Pago recibido:* $${paidAmount.toLocaleString('es-MX')} MXN\n\n` +
-      (pendingAmount > 0
-        ? `🧾 *Pago pendiente — al llegar al hotel:* $${pendingAmount.toLocaleString('es-MX')} MXN\n\n`
-        : `🧾 *Pago pendiente:* $0 MXN (pagado completo)\n\n`) +
-      `📍 *Ubicación:* https://g.co/kgs/gft1pTH\n\n` +
-      `🕒 *Check-in:* 3:00 PM | Check-out: 11:45 AM\n\n` +
-      `📖 *Información adicional:*\n` +
-      `Horario del restaurante de 8:00 am a 8:00 pm (Menú disponible aquí: https://drive.google.com/file/d/1rVR7Wm8UTDBoLXw_A6kji2dT3d1CYEVk/view?usp=sharing), estacionamiento abierto las 24 hrs. Con tu reserva, aceptas nuestro reglamento interno y términos y condiciones. Puedes consultarlo aquí: https://paraisoencantado.com/t%C3%A9rminos-y-condiciones\n\n` +
-      `Si necesitas ayuda con algo en específico, ¡háznoslo saber! 😊\n\n` +
-      `Nos vemos pronto en Hotel Paraíso Encantado. 🌿🏡`;
-
-    let delivered = false;
-    if (destination) {
-      try {
-        markRecentBotOutgoing(destination);
-        await sendMessageRobust(destination, confirmationText);
-        delivered = true;
-        console.log(`✅ Confirmación enviada al huésped: ${destination}`);
-      } catch (sendErr) {
-        console.error('❌ No se pudo enviar confirmación al huésped:', sendErr.message);
-      }
-    }
-
-    // Camila v2: la confirmación por transferencia también lleva PDF y correo, y las
-    // ligas de tarjeta de ese folio se apagan (ya está pagado).
-    await apagarLigasDe(reservation.folio).catch(() => {});
-    try {
-      const { adjuntos } = await documentosConfirmacion(reservation, { pagado: paidAmount, saldo: pendingAmount, metodo: 'transferencia' });
-      // Confirmación en PDF + guía de bienvenida.
-      if (delivered && adjuntos.length) await sendFilesTo(destination, adjuntos);
-    } catch (docErr) {
-      console.warn(`⚠️ PDF/correo de confirmación ${reservation.folio}:`, String(docErr?.message || docErr).split('\n')[0]);
-    }
-
-    if (!delivered) {
-      await msg.reply(`⚠️ Reserva *${reservation.folio}* marcada como confirmada, pero no pude enviar WhatsApp al huésped (${reservation.userId}). Revisa manualmente.`);
-    } else {
-      if (sheetResult?.alreadyExists) {
-        await msg.reply(`✅ Reserva *${reservation.folio}* confirmada. Se notificó al huésped por WhatsApp. Ya estaba registrada en Google Sheets.`);
-      } else if (sheetResult?.success) {
-        await msg.reply(`✅ Reserva *${reservation.folio}* confirmada. Se notificó al huésped por WhatsApp y se registró en Google Sheets.`);
-      } else {
-        await msg.reply(`✅ Reserva *${reservation.folio}* confirmada. Se notificó al huésped por WhatsApp. No pude confirmar registro en Google Sheets, revísalo por favor.`);
-      }
-    }
-
-    // Aviso al equipo en Control Hotel. Sale SIEMPRE (antes se saltaba si la reserva ya
-    // estaba en Sheets), pero una sola vez por folio: confirmAlertSentAt queda en disco.
-    if (reservation.confirmAlertSentAt) {
-      console.log(`ℹ️ Aviso de reserva confirmada ${reservation.folio} ya se había enviado (${reservation.confirmAlertSentAt}); no se repite.`);
-    } else {
-      const rooms = Array.isArray(reservation.rooms) && reservation.rooms.length > 0
-        ? reservation.rooms.map(r => `· ${r?.name || ''}${r?.guests ? ` (${r.guests}p)` : ''}`).join('\n')
-        : `· ${reservation.room?.name || '—'}`;
-      const teamWaDigits = pickWaDigits({ chatId: reservation.userId, record: reservation });
-      const teamAlert =
-        `🏨 *Nueva reserva confirmada*${sheetResult?.alreadyExists ? ' (ya estaba registrada en Sheets)' : ''}\n\n` +
-        `👤 *${reservation.guestName || reservation.userName || 'Sin nombre'}*\n` +
-        `📱 ${teamWaDigits ? `wa.me/${teamWaDigits}` : '(número no visible, revisa el chat)'}\n` +
-        `🧾 Folio: ${reservation.folio}\n` +
-        `📅 Check-in: ${reservation.checkin}\n` +
-        `📅 Check-out: ${reservation.checkout}\n` +
-        `👥 Huéspedes: ${reservation.guests}\n` +
-        `🛏️ Habitaciones:\n${rooms}\n` +
-        `${toursSection}` +
-        (discount > 0 ? `🎁 Descuento de grupo: −$${discount.toLocaleString('es-MX')} MXN\n` : '') +
-        `💰 Total: $${totalAmount.toLocaleString('es-MX')} MXN\n` +
-        `💳 Anticipo pagado: $${paidAmount.toLocaleString('es-MX')} MXN\n` +
-        `🔸 Resta por pagar al llegar: $${pendingAmount.toLocaleString('es-MX')} MXN`;
-
-      const sendTeamAlert = async (to) => {
-        try {
-          markRecentBotOutgoing(to);
-          await sendMessageRobust(to, teamAlert);
-          return true;
-        } catch (e) {
-          console.warn(`⚠️ No se pudo enviar alerta de reserva a ${to}:`, String(e?.message || '').split('\n')[0]);
-          return false;
-        }
-      };
-
-      const groupOkReserva = await sendToControlHotelGroup(teamAlert);
-      let hotelOkReserva = false;
-      if (process.env.HOTEL_WHATSAPP_NUMBER) {
-        hotelOkReserva = await sendTeamAlert(`${process.env.HOTEL_WHATSAPP_NUMBER.replace(/\D/g, '')}@c.us`);
-      }
-      // Dedupe persistido: con que el equipo lo haya recibido por una vía basta.
-      if (groupOkReserva || hotelOkReserva) {
-        try {
-          updateReservation(reservation.folio, { confirmAlertSentAt: new Date().toISOString() });
-        } catch (updErr) {
-          console.warn(`⚠️ No se pudo guardar confirmAlertSentAt de ${reservation.folio}:`, String(updErr?.message || updErr).split('\n')[0]);
-        }
-      }
-      console.log(`📣 Alerta de reserva ${reservation.folio} → grupo: ${groupOkReserva ? 'enviada' : 'FALLÓ'} · número del hotel: ${process.env.HOTEL_WHATSAPP_NUMBER ? (hotelOkReserva ? 'enviada' : 'FALLÓ') : 'sin configurar'}`);
+    // Escrito desde el teléfono del hotel DENTRO del chat de un cliente: es la cotización de ese chat,
+    // y el comando se borra para que el cliente no lo vea.
+    const recipient = msg.fromMe ? String(msg.to || msg.id?.remote || '') : '';
+    const enChatDeCliente = Boolean(recipient) && !recipient.includes('@g.us') && !isOwnChat(recipient);
+    if (enChatDeCliente) msg.delete?.(true).catch?.(() => {});
+    const quien = msg.fromMe ? 'equipo (teléfono del hotel)' : (await msg.getContact?.().catch?.(() => null))?.pushname || extractDigitsFromJid(msg.author || msg.from);
+    const respuesta = await ejecutarRecibido({
+      texto: body, quotedText, chatUserId: enChatDeCliente ? recipient : null,
+      confirmadoPor: String(quien || ''), io: ioConfirmaciones,
+    });
+    if (respuesta) {
+      if (enChatDeCliente) await sendToControlHotelGroup(respuesta);
+      else await msg.reply(respuesta);
     }
   } catch (cmdErr) {
-    console.error('❌ Error en /reservar:', cmdErr.message);
-    await msg.reply(`No pude procesar /reservar ${folio}: ${cmdErr.message}`);
+    console.error('❌ Error en /recibido:', cmdErr.message);
+    await msg.reply(`No pude procesar ${body.split(/\s/)[0]}: ${cmdErr.message}`).catch(() => {});
   }
   return true;
 }
@@ -1044,6 +926,22 @@ client.on('message_create', async (msg) => {
       // Ignorar si fue el propio bot quien envió este mensaje
       if (botReplyInProgress > 0) return;
       pauseBotForChat(recipientId);
+      // Camila lee lo que el equipo le escribe al cliente: si le confirmó la reserva y hay una
+      // cotización pendiente, la registra en el panel y bloquea las noches.
+      if (detectaConfirmacionDelEquipo(msg.body || '')) {
+        const pendiente = findActiveQuote(recipientId);
+        if (pendiente?.status === 'PENDIENTE_PAGO' && !pendiente.paymentCheck) {
+          console.log(`👀 El equipo confirmó en el chat a ${recipientId} → registrando ${pendiente.folio}`);
+          confirmarReservaManual(pendiente, {
+            metodo: 'transferencia', confirmadoPor: 'equipo (en el chat)', origen: 'chat',
+            avisarCliente: true, io: { ...ioConfirmaciones, enviarCliente: async (userId, { attachments = [] }) => {
+              // El equipo ya le escribió: solo los PDF (confirmación + guía), sin repetir el texto.
+              await ioConfirmaciones.enviarCliente(userId, { text: '', attachments });
+            } },
+          }).then(r => { if (!r.ok) ioConfirmaciones.avisarEquipo(`${r.texto}\n(Detectado en el chat de ${pendiente.guestName || recipientId})`); })
+            .catch(err => console.warn('⚠️ Confirmación detectada en el chat:', err?.message));
+        }
+      }
       // Registrar la respuesta humana en el historial para que el bot
       // tenga contexto cuando retome la conversación después de 1 hora
       if (msg.body?.trim()) {
@@ -1312,6 +1210,12 @@ client.on('message', async (msg) => {
     if (handled) return;
   }
 
+  // Mario (confirmador de pagos) no es cliente: Camila no le contesta lo que no sea comando.
+  if (!msg.fromMe && !String(msg.from || '').includes('@g.us')) {
+    const remitente = normalizeMxCandidates(extractDigitsFromJid(msg.from));
+    if (getConfirmadoresPagos().some(n => normalizeMxCandidates(n).some(v => remitente.includes(v)))) return;
+  }
+
   // Ignorar mensajes propios, estados y mensajes de grupos
   if (msg.fromMe) return;
   if (msg.isStatus) return;
@@ -1443,6 +1347,8 @@ client.on('message', async (msg) => {
       if (proofResult.folio) {
         recordPaymentProof(msg.from);
         clearAvailabilityFollowup(msg.from);
+        // Mario lo revisa en su banco y contesta /recibido (no repetir si es el mismo archivo otra vez).
+        if (!proofResult.duplicate) avisarComprobanteAConfirmadores(proofResult.folio, media).catch(() => {});
       }
 
       if (pauseStatus.paused) {
