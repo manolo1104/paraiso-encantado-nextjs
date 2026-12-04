@@ -809,10 +809,6 @@ function ReservarPageInner() {
   const payToday = calcDepositAmount(total, nights);
   const payLater = Math.max(0, total - payToday);
   const isDeposit = nights >= 2 && cart.length > 0;
-  // Ahorro potencial si aplica la promo de 3ª noche gratis (para sugerirla con monto exacto)
-  const potential3xSaving = cart.length > 0 && nights === 3 && !promoCode
-    ? calcPromoDiscount('XILITLA3MX', cart, checkin, checkout, nights, factores)
-    : 0;
 
   // ── Proceed to checkout ───────────────────────────────
   /**
@@ -1379,17 +1375,6 @@ function ReservarPageInner() {
 
             {cart.length === 0 && (
               <>
-                <div className={styles.promoReminder}>
-                  <Tag size={14} strokeWidth={1.5} />
-                  <div>
-                    <strong>3ª Noche Gratis</strong>
-                    <p>
-                      {nights === 3
-                        ? <>Tus fechas califican: reserva ahora con el código <strong>XILITLA3MX</strong> y la 3ª noche es gratis.</>
-                        : <>Reserva 3 noches con el código <strong>XILITLA3MX</strong> y la 3ª noche es gratis (hasta {formatMXN(3000)}).</>}
-                    </p>
-                  </div>
-                </div>
                 <div className={styles.depositNote}>
                   <ShieldCheck size={13} strokeWidth={1.5} />
                   <span>2 noches o más: solo pagas el 50% ahora. El resto al llegar.</span>
@@ -1434,26 +1419,6 @@ function ReservarPageInner() {
 
             {cart.length === 0 && searched && (
               <p className={styles.sidebarEmpty}>Selecciona una habitación disponible</p>
-            )}
-
-            {cart.length > 0 && !promoCode && nights === 3 && potential3xSaving > 0 && (
-              <div className={styles.promoSuggest}>
-                <Tag size={14} strokeWidth={1.5} />
-                <div className={styles.promoSuggestText}>
-                  <strong>Tu estancia califica: 3ª noche gratis</strong>
-                  <p>Aplica el código XILITLA3MX y ahorra {formatMXN(potential3xSaving)}.</p>
-                </div>
-                <button className={styles.promoSuggestBtn} onClick={() => void applyPromoCode('XILITLA3MX', 'suggestion')}>
-                  Aplicar
-                </button>
-              </div>
-            )}
-
-            {cart.length > 0 && !promoCode && nights === 2 && (
-              <p className={styles.nightUpsell}>
-                <Tag size={12} strokeWidth={1.5} />
-                <span>Con 3 noches, la 3ª te sale <strong>gratis</strong> (código XILITLA3MX).</span>
-              </p>
             )}
 
             {cart.length > 0 && (

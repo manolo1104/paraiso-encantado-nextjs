@@ -27,6 +27,9 @@ RUN npm install --omit=dev --no-audit --no-fund
 # Copia el resto del código del bot
 COPY . .
 
+# Arreglo de whatsapp-web.js para mandar archivos (PDF de cotización): ver el script.
+RUN node scripts/parche-wwebjs.cjs
+
 # Puerto de la página de estado/QR (Railway inyecta la variable PORT)
 EXPOSE 3001
 

@@ -344,7 +344,10 @@ export type PromoCode = PromoFijo | `CUMPLE-${string}`;
 // REGRESA10 es el que promete el correo de +30 días (lib/email-sequences.ts).
 // Estuvo fuera de esta lista hasta el 13 nov 2026: a quien lo usaba, /reservar le
 // contestaba «Código inválido».
-export const VALID_PROMO_CODES: PromoCode[] = ['XILITLA50', 'XILITLA3MX', 'XILITLA2026PE', 'REGRESA10'];
+// XILITLA3MX (3.ª noche gratis) se quitó el 2 dic 2026 por decisión de Manolo: ya no
+// se anuncia y el servidor ya no lo cobra. Su cálculo sigue en calcPromoDiscount por
+// si se vuelve a encender (basta con regresarlo a esta lista y a la portada).
+export const VALID_PROMO_CODES: PromoCode[] = ['XILITLA50', 'XILITLA2026PE', 'REGRESA10'];
 
 /** Porcentaje del código de cumpleaños sobre las habitaciones (decisión del dueño, 13 nov 2026). */
 export const PCT_CUMPLE = 20;

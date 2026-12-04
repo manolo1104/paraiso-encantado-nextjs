@@ -1,4 +1,3 @@
-import { CheckCircle, Tag } from 'lucide-react';
 import EntreSemanaDesde from './EntreSemanaDesde';
 import styles from './PromoStrip.module.css';
 
@@ -19,33 +18,19 @@ import styles from './PromoStrip.module.css';
  */
 const ENTRE_SEMANA_EN_PORTADA = false;
 
-function InnerContent() {
-  return (
-    <div className={styles.inner}>
-      <span className={styles.badge}>Oferta Especial</span>
-      <p className={styles.text}>
-        <strong>3ª Noche Gratis</strong>
-        <span className={styles.sep}>·</span>
-        Reserva 2 noches y la tercera es completamente gratis
-        <span className={styles.savings}> — ahorra hasta $2,400 MXN</span>
-      </p>
-      <div className={styles.checks}>
-        <span><CheckCircle size={13} strokeWidth={2} /> Aplica todas las suites</span>
-        <span><CheckCircle size={13} strokeWidth={2} /> Reserva directa</span>
-        <span className={styles.codeChip}><Tag size={12} strokeWidth={2} /> XILITLA3MX</span>
-      </div>
-    </div>
-  );
-}
-
+/**
+ * La oferta «3ª Noche Gratis» (XILITLA3MX) que vivía en esta franja se quitó el
+ * 2 dic 2026 por decisión de Manolo. Sin el aviso de entre semana encendido, la
+ * franja no pinta nada.
+ */
 export default function PromoStrip() {
+  if (!ENTRE_SEMANA_EN_PORTADA) return null;
   return (
-    <aside className={styles.strip} aria-label="Oferta especial vigente">
-      <InnerContent />
+    <aside className={styles.strip} aria-label="Precio entre semana">
       {/* Precio real de lunes a jueves contra viernes y sábado (16 oct 2026).
           Sale del motor, no está escrito a mano, y si entre semana no sale
           más barato no se pinta. Apagado por ahora: ver el interruptor arriba. */}
-      {ENTRE_SEMANA_EN_PORTADA ? <EntreSemanaDesde variante="franja" origen="portada" diferido /> : null}
+      <EntreSemanaDesde variante="franja" origen="portada" diferido />
     </aside>
   );
 }

@@ -594,6 +594,37 @@
 .formCascaron { min-height: 760px; }
 
 /* Campos que no hacen falta para reservar, plegados */
+/* Código de descuento en el paso 2 (2 dic 2026): «Reservar esta» llega aquí sin
+   pasar por el resumen de /reservar, que era el único lugar con la casilla. */
+.codigoBloque { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid #ece6dc; padding-top: 12px; }
+.codigoToggle {
+  align-self: flex-start; background: none; border: none; padding: 0; cursor: pointer;
+  font-family: var(--font-jost), sans-serif; font-size: 0.85rem; color: #a8842a;
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.codigoCampo { display: flex; gap: 6px; }
+.codigoCampo input {
+  flex: 1; min-width: 0; font-family: var(--font-jost), sans-serif; font-size: 16px;
+  border: 1px solid #c8d8c8; border-radius: 6px; padding: 9px 12px; outline: none;
+  color: #1a2e1a; text-transform: uppercase;
+}
+.codigoCampo input:focus { border-color: #3d7a34; }
+.codigoCampo button {
+  background: #f0ece4; color: #1a2e1a; border: 1px solid #c8c0b0; border-radius: 6px;
+  font-family: var(--font-jost), sans-serif; font-size: 0.82rem; font-weight: 500;
+  padding: 9px 14px; cursor: pointer; white-space: nowrap;
+}
+.codigoCampo button:disabled { opacity: 0.7; cursor: progress; }
+.codigoAplicado {
+  display: flex; align-items: center; gap: 6px; background: #e8f5e8; border: 1px solid #c8e8c8;
+  border-radius: 6px; padding: 9px 10px; font-family: var(--font-jost), sans-serif;
+  font-size: 0.82rem; color: #2d5a27;
+}
+.codigoAplicado svg { flex-shrink: 0; }
+.codigoAplicado span { flex: 1; }
+.codigoAplicado button { background: none; border: none; cursor: pointer; color: #5a6b5a; display: flex; padding: 4px; }
+.codigoError { font-family: var(--font-jost), sans-serif; font-size: 0.78rem; color: #8a1a1a; margin: 0; }
+
 .opcional { border-top: 1px solid #ece6dc; padding-top: 12px; }
 .opcional summary {
   cursor: pointer;

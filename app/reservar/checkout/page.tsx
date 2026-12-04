@@ -10,7 +10,7 @@
  */
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { ChevronLeft, ChevronRight, Lock, ShieldCheck, Coffee, CalendarX, Clock, CalendarDays } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock, ShieldCheck, Coffee, CalendarX, Clock, CalendarDays, Tag, X } from 'lucide-react';
 import {
   loadBookingState,
   saveBookingState,
@@ -28,6 +28,9 @@ import {
   LATE_CHECKOUT_REGLA,
   CANCELACION_FLEX_REGLA,
   calcDepositAmount,
+  esCodigoCumple,
+  normalizarCodigo,
+  PromoCode,
 } from '@/lib/booking';
 import { recortarFactores } from '@/lib/precios';
 import styles from './checkout.module.css';
@@ -80,6 +83,13 @@ export default function GuestInfoPage() {
   const [calendarioAbierto, setCalendarioAbierto] = useState(false);
   const [cambiandoFechas, setCambiandoFechas] = useState(false);
   const [avisoFechas, setAvisoFechas] = useState('');
+  // Código de descuento aquí también (2 dic 2026): «Reservar esta» en /reservar
+  // lleva directo a este paso sin pasar por el resumen donde estaba la casilla,
+  // y el huésped solo podía ponerlo agregando otra suite.
+  const [codigoAbierto, setCodigoAbierto] = useState(false);
+  const [codigoTexto, setCodigoTexto] = useState('');
+  const [codigoError, setCodigoError] = useState('');
+  const [aplicandoCodigo, setAplicandoCodigo] = useState(false);
 
   useEffect(() => {
     // Llega desde /reservar bajado: Next no sube solo porque esta página se
@@ -231,6 +241,50 @@ export default function GuestInfoPage() {
     } finally {
       setCambiandoFechas(false);
     }
+  }
+
+  /** Mismas reglas que /reservar (validatePromo + /api/promo para cumpleaños);
+   *  el cobro lo vuelve a revisar el servidor. */
+  async function aplicarCodigo() {
+    if (!booking || aplicandoCodigo) return;
+    const code = normalizarCodigo(codigoTexto);
+    if (!code) return;
+    const { valid, error: err } = validatePromo(code, booking.nights, booking.cart.length);
+    if (!valid) { setCodigoError(err!); return; }
+    setAplicandoCodigo(true);
+    try {
+      if (esCodigoCumple(code)) {
+        try {
+          const r = await fetch(`${API}/api/promo?code=${encodeURIComponent(code)}`);
+          const body = await r.json().catch(() => ({}));
+          if (!body?.valido) { setCodigoError(body?.error || '❌ Código inválido. Verifica e intenta de nuevo.'); return; }
+        } catch {
+          setCodigoError('❌ No pudimos revisar el código. Intenta de nuevo.');
+          return;
+        }
+      }
+      const { amountTotal, amountPaid, amountPending, isDeposit, ...base } = booking; // eslint-disable-line @typescript-eslint/no-unused-vars
+      const nuevo: BookingState = {
+        ...base,
+        promoCode: code as PromoCode,
+        promoDiscount: calcPromoDiscount(code as PromoCode, booking.cart, booking.checkin, booking.checkout, booking.nights, booking.factores),
+      };
+      saveBookingState(nuevo);
+      setBooking(withAmounts(nuevo));
+      setCodigoError('');
+      trackEvent('PROMO_APPLIED', { code, source: 'checkout' });
+    } finally {
+      setAplicandoCodigo(false);
+    }
+  }
+
+  function quitarCodigo() {
+    if (!booking) return;
+    const { amountTotal, amountPaid, amountPending, isDeposit, ...base } = booking; // eslint-disable-line @typescript-eslint/no-unused-vars
+    const nuevo: BookingState = { ...base, promoCode: null, promoDiscount: 0 };
+    saveBookingState(nuevo);
+    setBooking(withAmounts(nuevo));
+    setCodigoTexto('');
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -484,6 +538,36 @@ export default function GuestInfoPage() {
               </label>
             </fieldset>
 
+
+            <div className={styles.codigoBloque}>
+              {booking.promoCode ? (
+                <div className={styles.codigoAplicado}>
+                  <Tag size={13} strokeWidth={1.5} aria-hidden="true" />
+                  <span>Código <strong>{booking.promoCode}</strong> aplicado — ahorras {formatMXN(booking.promoDiscount)}</span>
+                  <button type="button" onClick={quitarCodigo} aria-label="Quitar código"><X size={12} /></button>
+                </div>
+              ) : codigoAbierto ? (
+                <div className={styles.codigoCampo}>
+                  <input
+                    type="text"
+                    placeholder="Código de descuento"
+                    aria-label="Código de descuento"
+                    value={codigoTexto}
+                    autoFocus
+                    onChange={e => { setCodigoTexto(e.target.value); setCodigoError(''); }}
+                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void aplicarCodigo(); } }}
+                  />
+                  <button type="button" onClick={() => void aplicarCodigo()} disabled={aplicandoCodigo}>
+                    {aplicandoCodigo ? 'Revisando…' : 'Aplicar'}
+                  </button>
+                </div>
+              ) : (
+                <button type="button" className={styles.codigoToggle} onClick={() => setCodigoAbierto(true)}>
+                  ¿Tienes un código de descuento?
+                </button>
+              )}
+              {codigoError && <p className={styles.codigoError} role="alert">{codigoError}</p>}
+            </div>
 
             {/* Lo que no hace falta para reservar va plegado (28 oct 2026, Clarity:
                 quien llegaba aquí se iba en <35 s sin escribir; 7 campos a la vista). */}
