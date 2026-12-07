@@ -913,3 +913,35 @@
   background: #1a2e1a;
   color: #fff;
 }
+
+/* Error debajo de cada campo (7 dic 2026): el globito del navegador no salía en
+   la app de Facebook y el botón parecía no hacer nada. */
+.campoError {
+  display: block;
+  margin-top: 5px;
+  font-family: var(--font-jost), sans-serif;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: #b42318;
+}
+.formInput[aria-invalid="true"] {
+  border-color: #d92d20;
+  box-shadow: 0 0 0 2px rgba(217, 45, 32, 0.12);
+}
+
+/* Alternativa por WhatsApp con la reserva ya escrita. */
+.waAlternativa {
+  display: block;
+  margin-top: 14px;
+  padding: 11px 14px;
+  border: 1px solid #cfe3cf;
+  border-radius: 8px;
+  background: #f3f9f2;
+  text-align: center;
+  font-family: var(--font-jost), sans-serif;
+  font-size: 0.82rem;
+  color: #1a2e1a;
+  text-decoration: none;
+}
+.waAlternativa strong { color: #1f7a3a; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.waAlternativa:hover { background: #e8f4e6; }

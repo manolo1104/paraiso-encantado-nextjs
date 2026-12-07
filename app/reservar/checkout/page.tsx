@@ -41,6 +41,7 @@ import WhatsAppRecoveryWidget from '@/components/WhatsAppRecoveryWidget';
 import { trackEvent } from '@/lib/analytics';
 import { getHoldSessionId } from '@/lib/hold-session';
 import { loadGuestInfo, saveGuestInfo } from '@/lib/guest-info';
+import { WA_HOTEL } from '@/lib/whatsapp-numeros';
 
 const API = '';
 
@@ -60,6 +61,8 @@ const FUENTES = [
   { valor: 'otro', texto: 'Otro' },
 ] as const;
 
+type CampoHuesped = 'name' | 'email' | 'phone';
+
 function withAmounts(state: BookingState): BookingState {
   const t = calcStayTotals(state);
   return { ...state, amountTotal: t.total, amountPaid: t.deposit, amountPending: t.pending, isDeposit: t.isDeposit };
@@ -77,6 +80,7 @@ export default function GuestInfoPage() {
   const [howDidYouHear, setHowDidYouHear] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [erroresCampo, setErroresCampo] = useState<Partial<Record<CampoHuesped, string>>>({});
   // Cambiar fechas aquí mismo (10 nov 2026, Clarity: en celular «Volver» se
   // tocaba más que «Continuar al pago» y 9 personas tocaron las fechas del
   // resumen, que no hacían nada; «Volver» además tira la suite y los extras).
@@ -287,17 +291,41 @@ export default function GuestInfoPage() {
     setCodigoTexto('');
   }
 
+  /**
+   * Validación propia, campo por campo (7 dic 2026, Clarity 7 nov–6 dic): 8 de
+   * 30 toques en «Continuar al pago» no enviaron nada. El formulario dejaba la
+   * validación al navegador (`required`, `type="email"`) y su globito no sale en
+   * el navegador de la app de Facebook: el botón «no hacía nada». 4 de esas 8
+   * personas (todas desde Facebook) se fueron sin pagar. Ahora el error se
+   * escribe debajo del campo, se baja hasta él y se le pone el cursor.
+   */
+  function erroresDeCampos(): Partial<Record<CampoHuesped, string>> {
+    const errs: Partial<Record<CampoHuesped, string>> = {};
+    if (name.trim().length < 2) errs.name = 'Escribe tu nombre.';
+    const correo = email.trim();
+    if (!correo) errs.email = 'Escribe tu correo: ahí te llega la confirmación.';
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(correo)) errs.email = 'Revisa tu correo, parece incompleto (ejemplo: nombre@gmail.com).';
+    const digitos = phone.replace(/\D/g, '');
+    if (!digitos) errs.phone = 'Escribe tu teléfono o WhatsApp.';
+    else if (digitos.length < 10) errs.phone = 'Revisa tu teléfono: deben ser al menos 10 dígitos.';
+    return errs;
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!booking) return;
-    if (!name.trim() || !email.trim() || !phone.trim()) {
-      setError('Por favor completa nombre, correo y teléfono.');
+    if (!booking || saving) return;
+    const errs = erroresDeCampos();
+    const primero = (['name', 'email', 'phone'] as const).find(c => errs[c]);
+    if (primero) {
+      setErroresCampo(errs);
+      setError('');
+      trackEvent('CHECKOUT_DATOS_INCOMPLETOS', { campos: Object.keys(errs).join(',') });
+      const input = document.getElementById(`huesped-${primero}`) as HTMLInputElement | null;
+      input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => input?.focus({ preventScroll: true }), 350);
       return;
     }
-    if (!email.includes('@')) {
-      setError('Revisa tu correo — ahí te llega la confirmación.');
-      return;
-    }
+    setErroresCampo({});
     setSaving(true);
     setError('');
 
@@ -366,6 +394,8 @@ export default function GuestInfoPage() {
   const fmtCorta = (f: string) => new Date(`${f}T12:00:00`).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short' });
   const conTodo = calcStayTotals({ ...booking, addons: { desayuno: true, cancelacionFlexible: true, lateCheckout: true } });
   const conCancel = calcStayTotals({ ...booking, addons: { ...booking.addons, desayuno: !!booking.addons?.desayuno, cancelacionFlexible: true } });
+  const nombresSuites = booking.cart.map(i => BOOKING_ROOMS.find(r => r.id === i.roomId)?.name).filter(Boolean).join(' + ');
+  const mensajeWhatsApp = `Hola, quiero reservar ${nombresSuites} del ${fmtCorta(booking.checkin)} al ${fmtCorta(booking.checkout)} (${noches}, ${personas} ${personas === 1 ? 'persona' : 'personas'}). En la web me sale ${formatMXN(totalesResumen.total)}.`;
   const addonsTotals = {
     desayunoMonto: conTodo.addons.desayuno,
     desayunoLabel: `${personas} persona${personas !== 1 ? 's' : ''} × ${noches}`,
@@ -413,7 +443,7 @@ export default function GuestInfoPage() {
 
       <div className={styles.layout}>
         <div className={styles.formCol}>
-          <form onSubmit={handleSubmit} className={styles.form}>
+          <form onSubmit={handleSubmit} className={styles.form} noValidate>
             {avisoFechas && <p className={styles.avisoFechas} role="alert">{avisoFechas}</p>}
 
             <h2 className={styles.formTitle}>Datos del Huésped</h2>
@@ -429,11 +459,15 @@ export default function GuestInfoPage() {
                   type="text"
                   className={styles.formInput}
                   value={name}
-                  onChange={e => setName(e.target.value)}
+                  id="huesped-name"
+                  aria-invalid={!!erroresCampo.name}
+                  aria-describedby={erroresCampo.name ? 'huesped-name-error' : undefined}
+                  onChange={e => { setName(e.target.value); if (erroresCampo.name) setErroresCampo(x => ({ ...x, name: undefined })); }}
                   placeholder="Tu nombre"
                   required
                   autoComplete="name"
                 />
+                {erroresCampo.name && <small id="huesped-name-error" className={styles.campoError} role="alert">{erroresCampo.name}</small>}
               </label>
 
               <label className={styles.formLabel}>
@@ -442,11 +476,15 @@ export default function GuestInfoPage() {
                   type="email"
                   className={styles.formInput}
                   value={email}
-                  onChange={e => setEmail(e.target.value)}
+                  id="huesped-email"
+                  aria-invalid={!!erroresCampo.email}
+                  aria-describedby={erroresCampo.email ? 'huesped-email-error' : undefined}
+                  onChange={e => { setEmail(e.target.value); if (erroresCampo.email) setErroresCampo(x => ({ ...x, email: undefined })); }}
                   placeholder="tu@correo.com"
                   required
                   autoComplete="email"
                 />
+                {erroresCampo.email && <small id="huesped-email-error" className={styles.campoError} role="alert">{erroresCampo.email}</small>}
               </label>
 
               <label className={styles.formLabel}>
@@ -455,11 +493,15 @@ export default function GuestInfoPage() {
                   type="tel"
                   className={styles.formInput}
                   value={phone}
-                  onChange={e => setPhone(e.target.value)}
+                  id="huesped-phone"
+                  aria-invalid={!!erroresCampo.phone}
+                  aria-describedby={erroresCampo.phone ? 'huesped-phone-error' : undefined}
+                  onChange={e => { setPhone(e.target.value); if (erroresCampo.phone) setErroresCampo(x => ({ ...x, phone: undefined })); }}
                   placeholder="+52 489 100 7679"
                   required
                   autoComplete="tel"
                 />
+                {erroresCampo.phone && <small id="huesped-phone-error" className={styles.campoError} role="alert">{erroresCampo.phone}</small>}
               </label>
 
             </div>
@@ -597,6 +639,20 @@ export default function GuestInfoPage() {
             <p className={styles.secureNote}>
               <ShieldCheck size={12} strokeWidth={1.5} /> Todavía no se te cobra nada. En el siguiente paso eliges cómo pagar.
             </p>
+
+            {/* Salida a WhatsApp CON la reserva escrita (7 dic 2026). Clarity 7 nov–6 dic:
+                de 85 que llegan a esta pantalla solo 21 pasan al pago, y la mitad se
+                va sin escribir nada; WhatsApp vende ~7× más que la web. Lo acordado el
+                10 nov: si datos→pago no pasaba de 30%, probar esto aquí. */}
+            <a
+              className={styles.waAlternativa}
+              href={`https://wa.me/${WA_HOTEL}?text=${encodeURIComponent(mensajeWhatsApp)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => trackEvent('WHATSAPP_CLICK_CON_FECHAS', { action: 'checkout_datos', checkin: booking.checkin, checkout: booking.checkout })}
+            >
+              ¿Prefieres reservar por WhatsApp? <strong>Te la apartamos por ahí</strong>
+            </a>
           </form>
         </div>
 

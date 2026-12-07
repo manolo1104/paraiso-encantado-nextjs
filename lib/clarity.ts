@@ -94,6 +94,10 @@ const EVENTOS: Record<string, string> = {
   EXIT_POPUP_SHOWN: 'popup_whatsapp',
   // Cambió las fechas desde la pantalla de datos (10 nov 2026).
   CHECKOUT_FECHAS_CAMBIADAS: 'checkout_cambio_fechas',
+  // Tocó «Continuar al pago» con un dato vacío o mal escrito (7 dic 2026).
+  CHECKOUT_DATOS_INCOMPLETOS: 'checkout_datos_incompletos',
+  // Tocó un tipo de suite en la barra de /reservar (7 dic 2026).
+  TIPO_SUITE_SALTO: 'tipo_suite_salto',
 };
 
 export function etiquetarClarity(evento: string, datos: Record<string, unknown> = {}): void {

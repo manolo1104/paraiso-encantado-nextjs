@@ -44,15 +44,10 @@ export default function Hero() {
         {/* Date picker */}
         <HeroDatePicker />
 
+        {/* «Encuentra tu Suite Perfecta» quitado (7 dic 2026, pedido de Manolo): era
+            un segundo botón verde justo debajo de «Ver disponibilidad» y competía con
+            él; el buscador de fechas es la única llamada principal del hero. */}
         <div className={styles.ctaRow}>
-          <a
-            href="/reservar"
-            className={styles.heroCta}
-            aria-label="Encontrar suite perfecta en el motor de reservas"
-          >
-            Encuentra tu Suite Perfecta
-          </a>
-
           <a
             href="tel:+524891007679"
             className={styles.heroPhone}

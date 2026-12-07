@@ -211,8 +211,17 @@ export default function StayCalendar({ valor, onCompleto, onCerrar, grupo, cal, 
     <div className={styles.panel}>
       <header className={styles.cabecera}>
         <div>
-          <h2 className={styles.titulo} id="calendario-titulo">{titulo || '¿Cuándo vienes?'}</h2>
+          {/* Con la llegada ya elegida, el TÍTULO pide la salida (7 dic 2026, pedido de
+              Manolo; Clarity 7 nov–6 dic: 53 visitas cerraron el calendario con solo la
+              llegada). Va en el título y no en una pastilla aparte: el 28 oct un aviso
+              «Ahora elige tu salida.» se leía como botón y juntaba clics muertos. */}
+          <h2 className={styles.titulo} id="calendario-titulo" aria-live="polite">
+            {sel.checkin && !sel.checkout ? 'Ahora elige tu salida' : (titulo || '¿Cuándo vienes?')}
+          </h2>
           <p className={styles.leyenda}>
+            {sel.checkin && !sel.checkout
+              ? <>Llegas el <strong>{fechaCorta(sel.checkin)}</strong>. Toca el día en que te vas.<br /></>
+              : null}
             {suite
               ? <>Precio por noche de <strong>{suite.name}</strong></>
               : <>Precio por noche desde, para <strong>{personas} {personas === 1 ? 'persona' : 'personas'}</strong></>}
@@ -300,6 +309,8 @@ export default function StayCalendar({ valor, onCompleto, onCerrar, grupo, cal, 
                         <span className={styles.diaEtiqueta}>{etiquetaLugar}</span>
                       ) : salidaValida && sinLugar ? (
                         <span className={styles.diaEtiqueta}>Salida</span>
+                      ) : esLlegada && !sel.checkout ? (
+                        <span className={styles.diaEtiqueta}>Llegada</span>
                       ) : cargando ? (
                         <span className={styles.diaPrecioCargando} aria-hidden="true" />
                       ) : info.desde ? (

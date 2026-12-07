@@ -2107,3 +2107,54 @@
   border-radius: 4px;
   padding: 3px 8px;
 }
+
+/* ── Barra «tipos de suite» (7 dic 2026) ──
+   Atajo a cada tipo con su precio «desde» en las fechas buscadas: en celular la
+   mitad no baja de las 4 primeras tarjetas y las habitaciones de menor precio
+   quedaban a 3 pantallas. */
+.tiposBarra {
+  grid-column: 1 / -1;
+  background: #fff;
+  border: 1px solid #e8e2d6;
+  border-radius: 12px;
+  padding: 12px 14px 14px;
+}
+.tiposTitulo {
+  display: block;
+  font-family: var(--font-jost), sans-serif;
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #7a7060;
+  margin-bottom: 9px;
+}
+.tiposLista {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+.tipoChip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+  background: #faf7f1;
+  border: 1px solid #e2d9c8;
+  border-radius: 8px;
+  padding: 9px 11px;
+  cursor: pointer;
+  font-family: var(--font-jost), sans-serif;
+  color: #1a2e1a;
+  transition: border-color 0.15s, background 0.15s;
+}
+.tipoChip:hover, .tipoChip:focus-visible { border-color: #3d7a34; background: #f3f9f2; }
+.tipoNombre { font-size: 0.8rem; font-weight: 500; line-height: 1.25; }
+.tipoNombre em { font-style: normal; color: #8a8070; font-weight: 400; }
+.tipoPrecio { font-size: 0.76rem; color: #5a5448; }
+.tipoPrecio strong { color: #1a2e1a; font-size: 0.92rem; font-weight: 600; }
+@media (max-width: 768px) {
+  .tiposLista { grid-template-columns: 1fr 1fr; }
+}
+/* Al saltar a una tarjeta, que no quede debajo del navbar fijo (80 px). */
+.roomCard { scroll-margin-top: 96px; }

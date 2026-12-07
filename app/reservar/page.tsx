@@ -897,6 +897,34 @@ function ReservarPageInner() {
     ? [...visibleRooms].sort((a, b) => Number(isUnavailable(a)) - Number(isUnavailable(b)))
     : visibleRooms;
 
+  // Barra «tipos de suite» (7 dic 2026). Clarity 7 nov–6 dic en celular: la
+  // mitad no baja del 20% de la página (~4 tarjetas) y las 4 primeras son las de
+  // $2,000 de lista; las habitaciones de $1,500 empiezan a ~2,900 px. La portada
+  // y el calendario prometen «desde $1,500» / «$1,300»: quien llega por ese
+  // precio no lo encontraba. 517 eligieron fechas y solo 83 una suite.
+  const tiposConPrecio = (() => {
+    if (!searched || nights <= 0) return [];
+    const caben = sortedRooms.filter(r => !isUnavailable(r) && totalGuests <= r.maxGuests);
+    const libres = caben.length > 0 ? caben : sortedRooms.filter(r => !isUnavailable(r));
+    const grupos = new Map<TipoSuite, { desde: number; primera: number; n: number }>();
+    for (const r of libres) {
+      const t = tipoDeSuite(r);
+      const noche = Math.round(calcRoomStayTotal(r, getRoomGuests(r.id), checkin, checkout, factores) / nights);
+      const g = grupos.get(t);
+      if (!g) grupos.set(t, { desde: noche, primera: r.id, n: 1 });
+      else { g.n++; if (noche < g.desde) g.desde = noche; }
+    }
+    return [...grupos.entries()]
+      .map(([tipo, g]) => ({ tipo, ...g }))
+      .sort((a, b) => a.desde - b.desde);
+  })();
+
+  function irATipo(tipo: TipoSuite, primera: number) {
+    const el = document.getElementById(`suite-${primera}`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    trackEvent('TIPO_SUITE_SALTO', { tipo, checkin, checkout });
+  }
+
   // Fechas cercanas con lugar para el aviso de «Estamos llenos».
   const alternativasCerca = allUnavailable && cal && nights > 0
     ? alternativas(cal, checkin, nights, { adultos: adults, menores: children }, today)
@@ -1179,6 +1207,20 @@ function ReservarPageInner() {
             </div>
           )}
 
+          {tiposConPrecio.length >= 2 && !allUnavailable && (
+            <nav className={styles.tiposBarra} aria-label="Tipos de suite">
+              <span className={styles.tiposTitulo}>{tiposConPrecio.reduce((n, t) => n + t.n, 0)} libres en tus fechas · por noche</span>
+              <div className={styles.tiposLista}>
+                {tiposConPrecio.map(t => (
+                  <button key={t.tipo} type="button" className={styles.tipoChip} onClick={() => irATipo(t.tipo, t.primera)}>
+                    <span className={styles.tipoNombre}>{TIPO_SUITE_TEXTO[t.tipo]} <em>({t.n})</em></span>
+                    <span className={styles.tipoPrecio}>desde <strong>{formatMXN(t.desde)}</strong></span>
+                  </button>
+                ))}
+              </div>
+            </nav>
+          )}
+
           {sortedRooms.map(room => {
             const unavail = isUnavailable(room);
             const added = inCart(room.id);
@@ -1191,6 +1233,7 @@ function ReservarPageInner() {
             return (
               <article
                 key={room.id}
+                id={`suite-${room.id}`}
                 className={`${styles.roomCard} ${unavail ? styles.unavailable : ''} ${added ? styles.inCart : ''}`}
                 onClick={() => setDetailRoom(room)}
                 style={{ cursor: 'pointer' }}
@@ -1750,6 +1793,22 @@ function ReservarPageInner() {
       <WhatsAppRecoveryWidget />
     </main>
   );
+}
+
+/** Tipo de suite para la barra de saltos de /reservar (7 dic 2026). */
+type TipoSuite = 'habitacion' | 'amplia' | 'hidromasaje' | 'spa';
+const TIPO_SUITE_TEXTO: Record<TipoSuite, string> = {
+  habitacion: 'Habitaciones',
+  amplia: 'Suites amplias y familiares',
+  hidromasaje: 'Suite con hidromasaje',
+  spa: 'Suites con spa privado',
+};
+function tipoDeSuite(r: BookingRoom): TipoSuite {
+  const c = r.category.toLowerCase();
+  if (c.includes('spa')) return 'spa';
+  if (c.includes('hidromasaje')) return 'hidromasaje';
+  if (c.startsWith('suite')) return 'amplia';
+  return 'habitacion';
 }
 
 export default function ReservarPage() {
